@@ -1,0 +1,135 @@
+# AGENTS.md
+
+本文件是在本仓库改代码的 AI agent 的开发契约。优先级：用户当前指令 > 本文件 > 模型默认习惯。
+安装、部署、升级、反向代理与使用说明见 `README.md`，本文件不重复；这里只回答：改代码时怎么动、怎么算做完、哪里会炸。
+
+## 项目速览
+
+ARTEX 是「LLM 多 agent 驱动的自主渗透测试系统」：一个 Go 后端同时提供 JSON API、JWT 鉴权和 SSE，并把 Next.js 静态导出的前端用 `go:embed` 内嵌成单二进制。每个任务由事件驱动的 planner 加 N 个 worker 推进，agent 能力来自外部 SDK `github.com/Autumn-27/norma`。
+
+| 目录 | 职责 |
+| --- | --- |
+| `cmd/artex` | 入口：参数解析、启动顺序、退出码（75 = 请求重启换装） |
+| `config` | 配置解析：`BaseDir` / `Path` / `PostgresDSN` / `SkillDir`（DSN 与 `data/`、`skills/` 路径都从这来） |
+| `server` | `net/http` 路由、JWT、SSE、`Manager`/Engine 调度、内嵌 UI、日志 sink |
+| `agent` | goals / planner / worker / mainagent / pentest / chat，工具与提示词目录 |
+| `db` | PostgreSQL 存储（pgx，无 ORM）；启动时重跑内嵌 `schema.sql`，播种内置 agent 行与变量 |
+| `traffic` | MITM 记录代理 + SQLite 流量索引（modernc 纯 Go） |
+| `enrich` | 非 AI 的 DNS/HTTP 异步资产补全 |
+| `guard` / `intercept` | 工具调用审批门与审计（`intercept` 含 LLM judge），不要绕过 |
+| `notify` / `report` / `evidence` | 漏洞通知渠道、Markdown 报告、证据快照 |
+| `llmpool` / `llmrec` / `mcphttp` | LLM 故障转移、请求录制、远程 MCP 客户端 |
+| `sidequestion` / `selfupdate` | `/btw` 旁问；GitHub Release 一键更新协议 |
+| `skills` | 运行时 skill 目录（SKILL.md + 可选 scripts），随发布包与二进制一起分发 |
+| `web` | Next.js 16 App Router + shadcn/radix + Biome 前端 |
+
+- PostgreSQL 是唯一业务数据源；SQLite 只做 `traffic/` 的本地索引。两者都是纯 Go 驱动，构建不需要 CGO。
+- 业务核心是双图：资产图（全局资产真值，按公司归属）与探索图（每任务的 goal/intent/fact/finding 血缘），靠锚点相连。详见 README「系统技术架构」。
+
+## 环境与命令
+
+前置：Go 1.26.3+、Node.js 22+、PostgreSQL。发布构建固定 `CGO_ENABLED=0`。
+若 `go mod download` 超时（默认 proxy.golang.org 不可达），设 `GOPROXY=https://goproxy.cn,direct`。
+
+编译与静态检查（最快的验证）：
+```bash
+go build ./...
+go vet ./...
+```
+
+完整单二进制（内嵌前端）。干净检出没有 `server/webui/dist`，必须先导出前端，否则 `//go:embed all:webui/dist` 直接编译失败：
+```bash
+(cd web && npm ci && npm run build:static)   # 产出 web/out
+rm -rf server/webui/dist && cp -r web/out server/webui/dist
+CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+```
+发布 / 跨平台打包用 `./build.sh`（`--release` 出 5 平台 zip；需要 `rsync`、`zip`），它把上面几步都做了。
+
+前端：
+```bash
+cd web && npm ci          # 首次或 package.json 变更后
+cd web && npm run dev     # dev server，/api 反代到后端 :8787（端口见「陷阱」）
+cd web && npm run check   # Biome；提交前必跑，check:fix 自动修
+```
+Windows：`npm run build:static` 是 `NEXT_EXPORT=1 next build`，cmd.exe 不认前置赋值——用 Git Bash，或先 `$env:NEXT_EXPORT=1` 再 `npm run build`。`dev.sh`/`build.sh` 只能在 POSIX shell（Git Bash/WSL）跑；`start.bat` 是发布用守护入口，只启动已构建的 `artex.exe`，不负责构建。
+
+开发运行：
+```bash
+./dev.sh              # 后端 :8787 + 流量代理 :8788 + next dev（端口以输出为准）
+go run ./cmd/artex    # 只起后端；不带 -tags embedui 时前端返回 404
+```
+不要用 `./artex` 或 `start.sh` 跑开发构建：`start.sh`/`start.bat` 是正式发布的守护入口，靠退出码 75 完成一键更新与回滚。
+
+## 完成判据
+
+声称「做完」前必须满足：
+
+1. `go build ./...` 与 `go vet ./...` 通过。
+2. 跑受影响包的测试；触及 `db`/`server`/`agent`/`evidence` 的改动必须连真实 PostgreSQL 实跑。无 DSN 时行为不一致：`db`/`agent`/`evidence` 静默 skip、`server` 直接失败——「没起库但全绿」不算通过。
+3. 声称完成前跑 `go test ./... -count=1`，标准是「相对改动前的失败集合没有新增失败」，不是「全绿」——Windows 本机存在基线失败，见「测试」。
+4. 空库第一次跑全量前，先 `go test ./db/ -count=1`：`llmrec` 的用例直接查 `llm_usage`，而建表不在 `db.Open` 里（由 `EnsureLLMUsageTable` 负责），否则会报 `relation "llm_usage" does not exist`。
+5. 改了 `web/` 再加 `npm run check`（Biome）；类型检查没有单独脚本，用 `npx tsc --noEmit` 或 `npm run build:static`。
+
+一次性测试库（仅本机、仅测试；测试会 DELETE 共享表，绝不要指向任何真实部署库）：
+```bash
+docker run -d --rm --name artex-pg-test -e POSTGRES_PASSWORD=artex \
+  -e POSTGRES_USER=artex -e POSTGRES_DB=artex \
+  -p 127.0.0.1:5432:5432 postgres:16-alpine
+export ARTEX_PG_DSN='postgres://artex:artex@127.0.0.1:5432/artex?sslmode=disable'  # PowerShell: $env:ARTEX_PG_DSN='...'
+go test ./... -count=1
+docker rm -f artex-pg-test   # 用完清理
+```
+注意：`go test` 的 CWD 是各包目录，仓库根的 `config.json` 不会被读到，连库统一用 `ARTEX_PG_DSN`。
+
+## 代码约定
+
+- 错误：`fmt.Errorf("...: %w", err)` 包装；需要映射 HTTP 状态时用导出的 sentinel error；用户可见文案用中文。
+- HTTP：响应统一走 `server/server.go` 的 `writeJSON` / `writeErr`，不要自己拼 JSON。
+- 日志：`log.Printf("[tag] ...")`（`[pg]` `[engine]` `[traffic]` `[auth]` …），中文、可读——日志会进日志页和 SSE，是用户可见界面的一部分。
+- 上下文：请求级工作用 `r.Context()`；agent 长任务刻意脱离请求生命周期（绑到 server ctx）。取消必须带具名原因：`context.WithCancelCause` + `agent.AbortCause`（见 `agent/cancelcause.go`）；裸 `cancel()` 会丢掉界面上展示的中断原因。
+- 数据库：`database/sql` + pgx；原始 SQL，PG 用 `$n`，`traffic/` 的 SQLite 用 `?`；手写事务记得 `defer tx.Rollback()`；并发抢占用 `FOR UPDATE` / `SKIP LOCKED`。
+- 咨询锁保留键：7337741001（schema 迁移）、7337741002（跨包测试）、7337741003（company scope）、7337741004（finding evidence）、7337741010（复测）。这是手工约定，只有 `db/company_lock_test.go`、`db/finding_traffic_archive_test.go` 校验部分组合，别指望测试兜底；新增锁取别的值。
+- server ↔ agent 用包级钩子装配：`agent.PromptOverride`、`ToolResolve`、`ToolAugment`、`WrapupOverride`、`FindingTrafficBindingEnabled`；nil 表示功能关闭，写测试要保存/恢复。
+- 新增内置 agent / 工具 / 提示词的落点：`db/db.go` 的 `builtinAgents`（行 + 变量）、`agent/toolcatalog.go`（工具定义，启动时 `server/assembly.go` 的 `wireTools` 播种）、`agent/promptcatalog.go`（默认提示词，`seedPrompts` 播种）。DB 只存可编辑副本，工具 handler 永远在代码里。
+- 命名：PG handler 前缀 `pgXxx`、skill 文件 handler 前缀 `fsXxx`；agent 工具名与 JSON 字段用 snake_case。
+- 注释写「为什么」；踩坑类的历史原因值得保留。
+
+## 测试
+
+- 同包测试（`*_test.go`），表驱动 + `t.Run`；中文子测试名正常。
+- 文件系统与 SQLite 测试用 `t.TempDir()`，不写死路径。
+- 需要 PG 的测试：`db`/`agent`/`evidence` 用 `t.Skipf`，`server` 无 DSN 会直接失败；`db`/`agent`/`server`/`evidence` 的 `TestMain` 用 `pg_advisory_lock(7337741002)` 串行化共享库，别删；新包操作 PG 时照抄 `db/testmain_test.go`。
+- 测试共享真实库并自行清理，不要依赖执行顺序。
+- Windows 已有失败（动手前先跑一遍记录基线）：`evidence` 的目录 fsync 报 `sync ...: Access is denied`，并连带 `server` 的 finding-traffic 用例失败；`TestSkillRelPath` 期望 `/` 但 Windows 返回 `\`。除非改动就在对应链路（evidence / traffic 证据绑定 / skill 路径），否则不要顺手修，也不要把它算作回归。
+- 前端另有少量 `node:test` `.mjs`（`web/src/lib/*.test.mjs`），未接入 npm/CI；改对应模块时手动跑。
+
+## 陷阱（会静默出错或破坏启动）
+
+1. 生成物不要手改：`server/webui/dist`、`web/out`、`web/src/lib/preferences/theme.ts` 的 `generated:themePresets` 块、`web/src/components/ui`（shadcn vendored，Biome 已排除）。theme 块由 `npm run generate:presets` 生成，`web/.husky/pre-commit` 会重生成并 `git add`。
+2. `db/schema.sql` 每次启动重跑：新增 DDL 必须幂等（`IF NOT EXISTS` / `OR REPLACE`），否则所有实例启动失败。
+3. `docs/` 被 `.gitignore` 忽略，只有 `docs/漏洞流量证据.md` 被跟踪；代码注释里的 `docs/§x`、`docs/*设计.md` 大多不在仓库里——别去找，也别改这些引用。
+4. 版本号来自 `-ldflags -X main.version`（`build.sh` 用 `git describe` 并去掉 `v` 前缀）；`web/package.json` 的版本与产品版本无关。
+5. `jwt.key` 在可执行文件旁（不是 `data/`）；`data/` 是运行态（流量 SQLite、CA 私钥、上传、transcript）。两者都被 `.gitignore` 忽略：永不提交、不要删除。
+6. 前端是 `output: "export"` 静态导出，没有 Node 运行时：不要引入 server actions、依赖请求的 Route Handler、`next/image` 优化等动态特性；要后端能力就调 `/api`。
+7. dev 下 SSE 直连 `:8787`（`web/src/lib/api.ts`），不要让它走 Next `/api` 反代（会缓冲导致收不到事件）；token 走 `?token=`。
+8. `web/src/proxy.ts` 是 Next 16 的鉴权 guard（middleware 改名而来），不是网络代理；生产由 Go 直接服务静态文件，它不会执行，鉴权靠后端 `/api` 与客户端守卫。
+9. 遗留命名不要顺手改：`AUTOPENTEST_API`（dev 后端地址覆盖）、`artex_token`（cookie 名）。
+10. 启动没有默认 DSN：用 `ARTEX_PG_DSN` 或 `config.json`。复制 `config.example.json` 后必须改 `database`（示例端口 5433、密码为空）和 `skill_dir`（示例是 `/opt/artex/skills`），照抄会启动失败或写错路径。
+11. 内置工具/提示词的 seed 是 first-insert-only（`db/tools.go` 的 `SeedTool`、`db/config.go` 的 `SeedPromptIfEmpty`）：改代码默认值不会更新已有库，要写一次性迁移（改默认描述/schema 用 `RefreshToolDefaults`，改默认绑定用 `RemoveAgentFromTool`；`UpsertToolForce` 是重置、会覆盖用户编辑；提示词侧参考 `server/orchestration.go` 带 settings flag 的 reseed 逻辑），或接受只对新库生效。
+12. `dev.sh`/README 写的前端 `:5173` 并没有真正设置：`web/package.json` 的 `dev` 只有 `next dev`，未设 `PORT`，实际默认 3000；以启动输出为准，要固定端口用 `PORT=5173 npm run dev`。
+
+## 安全与合规（硬边界）
+
+- 本仓库是攻击性安全工具：只在本地隔离环境或 mock/演示模式下验证；不要向真实线上系统发请求，不要给测试或示例加真实外联、扫描逻辑。
+- 不提交 `.env`、`config.json`、`jwt.key`、`data/`、真实流量与漏洞证据。
+- AGPL-3.0：分发衍生作品须同样以 AGPL-3.0 开源。
+
+## 提交
+
+- 提交信息遵循仓库历史：Conventional Commits + 中文摘要，如 `feat(db): ...`、`fix(web): ...`、`docs(readme): ...`；scope 用包名或子系统。
+- 默认只改工作区，不自动 `git commit` / `git push`，除非用户当次明确要求；不要 revert 用户未提交的改动。
+
+## 维护
+
+- 改构建/测试命令、目录结构、schema 或生成流程时，同一提交更新本文件。
+- 本文件目标 ≤150 行：新坑并入「陷阱」，长内容放 README 或代码注释，用指针引用。
