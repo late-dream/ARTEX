@@ -1,0 +1,111 @@
+name: ci
+
+# 只在 main 的 push 与所有 PR 上跑；release.yml 仍然只由 v* tag 触发，两者互不影响。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 只需读源码；不建 Release、不推镜像。
+permissions:
+  contents: read
+
+# 同一分支连续 push 时，取消上一轮未完成的运行，省额度也省等待。
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── 后端：编译 + 静态检查 + 真实 PostgreSQL 上的测试 ───────────────────────────
+  go:
+    name: go (build / vet / test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: artex
+          POSTGRES_PASSWORD: artex
+          POSTGRES_DB: artex
+        ports:
+          - "5432:5432"
+        # 等数据库真正接受连接再开始跑测试；否则 db.Open 直接失败。
+        options: >-
+          --health-cmd "pg_isready -U artex -d artex"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      # 一次性 CI 库：测试会 DELETE 共享表，绝不能指向任何真实部署库。
+      ARTEX_PG_DSN: postgres://artex:artex@127.0.0.1:5432/artex?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          # 只缓存 Go module / build cache，不缓存数据库。
+          cache: true
+
+      - name: go build ./...
+        run: go build ./...
+
+      - name: go vet ./...
+        run: go vet ./...
+
+      # 空库必须先跑一遍 db 包：llm_usage 表由 EnsureLLMUsageTable 建，
+      # 不在 db.Open 的建表脚本里，否则 llmrec 会报 relation "llm_usage" does not exist。
+      - name: go test ./db/ (initialise empty database first)
+        run: go test ./db/ -count=1
+
+      - name: go test ./...
+        run: go test ./... -count=1
+
+  # ── 前端：依赖安装 + Biome + 类型检查 + 静态导出 ───────────────────────────────
+  web:
+    name: web (check / typecheck / build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: npm ci
+        run: npm ci
+
+      - name: biome check
+        run: npm run check
+
+      - name: typecheck
+        run: npx tsc --noEmit
+
+      # build:static 内部是 NEXT_EXPORT=1 next build，产物在 web/out。
+      - name: static export
+        run: npm run build:static
+
+  # ── 可选：验证纯后端（不带 embedui）能独立编译，避免内嵌前端掩盖问题 ──────────
+  build:
+    name: build (no embedui)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: CGO_ENABLED=0 go build ./cmd/artex
+        env:
+          CGO_ENABLED: "0"
+        run: go build -o /tmp/artex ./cmd/artex
