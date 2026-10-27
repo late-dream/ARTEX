@@ -50,6 +50,8 @@ Thumbs.db
 
 # Docker 部署生成的本地环境（含密码/密钥，不提交）
 .env
+# 本地隔离靶场环境（docker-compose.lab.yml 读取，含 LLM key，不提交）
+.env.lab
 
 # 调度器运行/模拟产生的事件日志（测试产物，不提交）
 *-events.csv
@@ -58,3 +60,6 @@ Thumbs.db
 /bench/
 /Dockerfile.bench
 /Dockerfile.bench.v2
+
+# 6 周二次开发计划与 vibe coding 提示词（仅本地，不提交）
+/docs/week*.md
