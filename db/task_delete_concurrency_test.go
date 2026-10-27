@@ -15,7 +15,8 @@ func TestDeleteTaskTrafficHostsUseOneLockedTransaction(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) - skipping", err)
 	}
-	defer d.Close()
+	// 关闭必须晚于删除行的清理（t.Cleanup 后进先出），否则 DELETE 打在已关闭的连接上。
+	t.Cleanup(func() { d.Close() })
 
 	t.Run("sharing committed before deletion lock is observed", func(t *testing.T) {
 		first, second, host, rootAssetID := createTaskDeleteRaceFixture(t, d)

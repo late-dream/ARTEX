@@ -16,7 +16,8 @@ func TestChatUnavailableReasonDistinguishesStates(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer m.Close()
+	// 关闭必须晚于删除行的清理（t.Cleanup 后进先出），否则 DELETE 打在已关闭的连接上。
+	t.Cleanup(func() { m.Close() })
 	td := t.TempDir()
 	s := New(context.Background(), m, td, td, td)
 
@@ -66,7 +67,8 @@ func TestResolveChatAgentHonoursConversationProfile(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer m.Close()
+	// 关闭必须晚于删除行的清理（t.Cleanup 后进先出），否则 DELETE 打在已关闭的连接上。
+	t.Cleanup(func() { m.Close() })
 	td := t.TempDir()
 	s := New(context.Background(), m, td, td, td)
 

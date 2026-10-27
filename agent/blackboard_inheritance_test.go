@@ -25,9 +25,18 @@ func callReadJSON(t *testing.T, tool actool.CoreTool, input string) any {
 	return out
 }
 
-func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
+// TestGraphOverviewCompanyScopedTaskContext pins what a task associated with a
+// company still exposes in the distilled overview: the company's assets join the
+// task (host_count), the untested backlog and both task/company DSL queries, even
+// when coverage metrics are disabled. coverage.scope (范围根资产 + company 展开)
+// was intentionally removed by 06a43f3 (精简态势概览字段); these assertions must
+// not resurrect it.
+func TestGraphOverviewCompanyScopedTaskContext(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
+	// 关连接必须走 t.Cleanup 且注册在删除行的清理之前（t.Cleanup 后进先出）：
+	// defer 会在函数返回时先跑、早于所有 t.Cleanup，DELETE 就全打在已关闭的
+	// 连接上，公司/scope/资产会永久残留并污染同包后续用例。
+	t.Cleanup(func() { d.Close() })
 
 	companies := d.Companies()
 	companyID, _, err := companies.UpsertCompany(fmt.Sprintf("overview-scope-%d", time.Now().UnixNano()), "")
@@ -82,27 +91,9 @@ func TestGraphOverviewExpandsAssociatedCompanyScope(t *testing.T) {
 	if !ok {
 		t.Fatalf("coverage missing: %#v", overview["coverage"])
 	}
-	scopeRows, ok := coverage["scope"].([]map[string]any)
-	if !ok || len(scopeRows) != 1 {
-		t.Fatalf("task scope missing: %#v", coverage["scope"])
-	}
-	companyScope, ok := scopeRows[0]["company_scope"].([]map[string]any)
-	if !ok || len(companyScope) != len(inputs) {
-		t.Fatalf("company scope not expanded: %#v", scopeRows[0])
-	}
-	kinds := make(map[string]string, len(companyScope))
-	for _, rule := range companyScope {
-		kinds[fmt.Sprint(rule["kind"])] = fmt.Sprint(rule["value"])
-	}
-	for _, input := range inputs {
-		if kinds[input.Kind] != input.Value {
-			t.Errorf("scope %s=%q want %q", input.Kind, kinds[input.Kind], input.Value)
-		}
-	}
-	keywords, ok := scopeRows[0]["company_keywords"].([]string)
-	if !ok || len(keywords) != 1 || keywords[0] != keyword {
-		t.Fatalf("company keywords missing: %#v", scopeRows[0]["company_keywords"])
-	}
+	// coverage.scope（范围根资产 + company 展开）是 06a43f3 有意删除的字段，
+	// 这里不再断言；company 关联本身由 host_count / list_assets /
+	// list_untested_assets 与任务资产链接覆盖。
 	if hc, _ := coverage["host_count"].(int); hc < 1 {
 		t.Fatalf("company asset host not counted in agent context: %#v", coverage["host_count"])
 	}
@@ -185,7 +176,9 @@ func companiesName(t *testing.T, companies *db.CompanyStore, companyID int64) st
 
 func TestBlackboardToolsReadDirectSources(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
+	// 关闭必须晚于删除行的 t.Cleanup（t.Cleanup 后进先出），否则 DELETE 落在
+	// 已关闭的连接上、错误被丢弃，残留会污染同包后续用例。
+	t.Cleanup(func() { d.Close() })
 
 	grand, err := d.CreateTask("grand", "grand goal", nil, 0, 0)
 	if err != nil {
@@ -369,7 +362,9 @@ func TestBlackboardToolsReadDirectSources(t *testing.T) {
 // model which ids it deferred, after de-duplicating and dropping invalid ids.
 func TestGetWorkerTraceStepIDsDegradeGracefully(t *testing.T) {
 	d := testDB(t)
-	defer d.Close()
+	// 关闭必须晚于删除行的 t.Cleanup（t.Cleanup 后进先出），否则 DELETE 落在
+	// 已关闭的连接上、错误被丢弃，残留会污染同包后续用例。
+	t.Cleanup(func() { d.Close() })
 
 	task, err := d.CreateTask("trace-cap", "goal", nil, 0, 0)
 	if err != nil {

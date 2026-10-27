@@ -55,7 +55,8 @@ func TestReportFindingAtomicContract(t *testing.T) {
 	FindingTrafficBindingEnabled = func() bool { return true }
 	t.Cleanup(func() { FindingTrafficBindingEnabled = old })
 	d := testDB(t)
-	defer d.Close()
+	// 关闭必须晚于删除行的清理（t.Cleanup 后进先出），否则 DELETE 打在已关闭的连接上。
+	t.Cleanup(func() { d.Close() })
 	task, err := d.CreateTask("report contract", "fixture", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)

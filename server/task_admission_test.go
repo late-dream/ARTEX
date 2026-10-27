@@ -645,11 +645,34 @@ func TestTaskLLMResolutionReportsDatabaseFailure(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) - skipping", err)
 	}
-	defer m.Close()
+	t.Cleanup(func() { m.Close() })
 	task, err := m.CreateTask("resolution storage failure", "return server error", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 本用例故意关掉连接制造存储失败，任务行必须在关库后用一条独立连接清掉：
+	// 残留的非终态任务会被后续用例的 New(...) restoreTaskRuntimes 接管，引擎
+	// 继续在别人的 TempDir 里跑/写文件，造成跨用例干扰和 TempDir 清理竞态。
+	t.Cleanup(func() {
+		dsn, _, err := db.DSN()
+		if err != nil {
+			return
+		}
+		cleanup, err := db.Open(dsn)
+		if err != nil {
+			t.Errorf("清理测试任务时连库失败: %v", err)
+			return
+		}
+		defer cleanup.Close()
+		taskID, parseErr := strconv.ParseInt(task.ID, 10, 64)
+		if parseErr != nil {
+			t.Errorf("解析测试任务 id 失败: %v", parseErr)
+			return
+		}
+		if err := cleanup.DeleteTask(taskID); err != nil {
+			t.Errorf("清理测试任务失败: %v", err)
+		}
+	})
 	if err := m.pg.Close(); err != nil {
 		t.Fatal(err)
 	}

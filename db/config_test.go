@@ -17,7 +17,10 @@ func TestPoolProfilesOrder(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	// 关连接必须走 t.Cleanup 且注册在删除行的清理之前：t.Cleanup 后进先出，
+	// 先注册关闭 → 关闭最后执行，mk 里的 DELETE 才不会打在已关闭的连接上。
+	// （defer 在函数返回时先跑，早于所有 t.Cleanup，DELETE 会被静默丢弃。）
+	t.Cleanup(func() { d.Close() })
 
 	mk := func(name string, priority int, exclude bool, key string) int64 {
 		id, err := d.SaveProfile(&LLMProfile{

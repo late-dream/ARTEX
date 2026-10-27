@@ -326,8 +326,22 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		d.Close()
 		t.Fatalf("startMax: %v", err)
 	}
+	var cid int64
 	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
+		// 先删本用例创建的资产，再删公司与 company_scope，最后关连接。
+		// 关连接必须留到最后：defer d.Close() 会在函数返回时先跑、早于本清理，
+		// DELETE 全打在已关闭的连接上且错误被静默丢弃 → 公司与 scope 永久残留；
+		// 下一轮（CI 先跑 go test ./db/ 再跑 go test ./...）同一个 CIDR 会把新资产
+		// 归因到上一轮遗留的公司，用例就报 company_id 不符。
+		if _, err := d.Exec(`DELETE FROM assets WHERE id > $1`, startMax); err != nil {
+			t.Errorf("清理测试资产失败: %v", err)
+		}
+		if _, err := d.Exec(`DELETE FROM company_scope WHERE company_id=$1`, cid); err != nil {
+			t.Errorf("清理测试 company_scope 失败: %v", err)
+		}
+		if _, err := d.Exec(`DELETE FROM companies WHERE id=$1`, cid); err != nil {
+			t.Errorf("清理测试公司失败: %v", err)
+		}
 		d.Close()
 	})
 
@@ -338,7 +352,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 	ipOut := "203.0.113.9"
 	outDomain := fmt.Sprintf("other%d.net", uniq)
 
-	cid, _, err := cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}
