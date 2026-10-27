@@ -9,6 +9,10 @@ COPY web/ ./
 RUN npm run build:static
 
 FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS backend
+# Go 模块代理。默认仍是官方源，行为与改动前一致；网络受限时用
+# `--build-arg GOPROXY=https://goproxy.cn,direct` 覆盖（docker-compose.lab.yml 就是这么做的）。
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=$GOPROXY
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
