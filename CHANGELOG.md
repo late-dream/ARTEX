@@ -36,6 +36,12 @@
 
 - **新增 CI 门禁**：`push main` 与 PR 触发，包含 go（postgres 服务容器 + build/vet/test）、web（Biome / tsc / 静态导出）、build（`CGO_ENABLED=0` 纯后端编译）三个 job；`release.yml` 的发布流程保持不变。
 
+### 更新升级
+
+#### 变更
+
+- **一键更新源改为构建期注入**：`selfupdate.Repo` 由写死的常量改为可通过 `-ldflags -X github.com/Autumn-27/artex/selfupdate.Repo=owner/repo` 注入的变量，`build.sh` 默认从 `git remote origin` 解析并新增 `ARTEX_UPDATE_REPO` 覆盖。解析不到 GitHub 地址时构建产物**禁用**一键更新：`/api/update/check` 直接返回「未配置更新源」，更新卡片标注禁用，不再去请求已下线的上游仓库。发布包命名 `artex-<版本>-<os>-<arch>.zip` 与 SHA256SUMS 校验、GitHub 域名白名单均保持不变。
+
 ## [0.3.15] - 2026-10-07
 
 ### 拦截
