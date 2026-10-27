@@ -1569,7 +1569,10 @@ export interface UpdateCheck {
   mode: "docker" | "binary";
   os: string;
   arch: string;
+  /** 构建期注入的更新源（owner/repo）；空字符串表示本构建没有配置更新源。 */
   repo: string;
+  /** 未配置更新源时后端直接禁用一键更新（不会去请求 GitHub）。 */
+  disabled?: boolean;
   /** 是否存在可回滚的上一版本（artex.old）。 */
   has_backup: boolean;
   /** 本次启动时自更新自举的结论（换装失败 / 已回滚等），无事发生时为空。 */
