@@ -1,0 +1,71 @@
+NOTICE
+======
+
+This repository (https://github.com/late-dream/ARTEX, project codename
+"Cordon") is a derivative work based on ARTEX v0.3.15 by Autumn-27.
+
+Upstream project
+----------------
+  Name:         ARTEX
+  Version:      v0.3.15 (the last public release)
+  Author:       Autumn-27
+  Upstream URL: https://github.com/Autumn-27/ARTEX
+  Status:       The upstream repository is no longer accessible.
+  License:      GNU Affero General Public License v3.0 (AGPL-3.0)
+
+The original copyright notice and the AGPL-3.0 license are retained. The full
+license text is in the LICENSE file at the root of this repository.
+
+
+Nature of this repository
+-------------------------
+This repository is a personal fork, maintained independently by its own owner
+at https://github.com/late-dream/ARTEX. It keeps the upstream code base as its
+starting point and records its own changes on top of it.
+
+At the time this NOTICE was written, the source tree is still close to upstream
+v0.3.15; the modifications described below are the direction of this fork and
+are being implemented in later development rounds.
+
+
+Modifications in this fork
+--------------------------
+The focus of this fork is security hardening and evaluation for autonomous
+agent loops, in three areas:
+
+  1. Scope / authorization boundary (Rules of Engagement)
+     - make the authorized target range an explicit, enforced boundary
+     - no new offensive capability is added; the goal is to restrict, not extend
+
+  2. Audit
+     - record what the agent did inside the authorized scope, and why
+     - keep the audit trail reviewable by the operator
+
+  3. Evaluability
+     - make agent behaviour measurable against fixed, local lab scenarios
+     - report completion inside scope, boundary violations, and audit coverage
+
+All work targets local, isolated lab environments only.
+
+
+No affiliation
+--------------
+This project is not affiliated with, endorsed by, sponsored by, or maintained by
+the original author, Autumn-27. It is not an official ARTEX release, and nothing
+in this repository represents the original author's views or positions. The
+upstream author is not involved in this fork; any issues, changes and
+distributions in this repository are the responsibility of its own maintainers.
+
+
+License
+-------
+This project is distributed under the GNU Affero General Public License v3.0,
+the same license as the upstream project. If you modify and distribute this
+software, or make it available to users over a network, you must release the
+corresponding source under AGPL-3.0 as well. See LICENSE for the full terms.
+
+
+Intended use
+------------
+Only for local, isolated lab environments, and only for systems you own or are
+explicitly authorized to test. Do not point this software at real-world targets.
