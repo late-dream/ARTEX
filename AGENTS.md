@@ -98,8 +98,9 @@ docker rm -f artex-pg-test   # 用完清理
 
 - 同包测试（`*_test.go`），表驱动 + `t.Run`；中文子测试名正常。
 - 文件系统与 SQLite 测试用 `t.TempDir()`，不写死路径。
-- 需要 PG 的测试：`db`/`agent`/`evidence` 用 `t.Skipf`，`server` 无 DSN 会直接失败；`db`/`agent`/`server`/`evidence` 的 `TestMain` 用 `pg_advisory_lock(7337741002)` 串行化共享库，别删；新包操作 PG 时照抄 `db/testmain_test.go`。
+- 需要 PG 的测试：`db`/`agent`/`evidence` 用 `t.Skipf`，`server` 无 DSN 会直接失败；`db`/`agent`/`server`/`evidence`/`llmrec` 的 `TestMain` 用 `pg_advisory_lock(7337741002)` 串行化共享库，别删；新包操作 PG 时照抄 `db/testmain_test.go`。**锁必须早于 `db.Open`**：`db.Open` 每次都会重跑 `schema.sql`，DDL 落在锁外会和并行包的读写抢表锁，偶发 `deadlock detected (40P01)`。
 - 测试共享真实库并自行清理，不要依赖执行顺序。
+- 关闭 `*db.DB` 用 `t.Cleanup(func() { d.Close() })`，不要 `defer d.Close()`：`defer` 在测试函数返回时先跑、早于所有 `t.Cleanup`，删行的清理就打在已关闭的连接上、错误被静默丢弃，固定名数据（如 `llm_profiles` 的 `t-pool-*`）会永久残留，同一个库跑第二轮直接撞唯一键。注意 `go test ./db/` + `go test ./...` 就是同一库跑两轮，本地复现前先重建一次性测试库。
 - Windows 已有失败（动手前先跑一遍记录基线）：`evidence` 的目录 fsync 报 `sync ...: Access is denied`，并连带 `server` 的 finding-traffic 用例失败；`TestSkillRelPath` 期望 `/` 但 Windows 返回 `\`。除非改动就在对应链路（evidence / traffic 证据绑定 / skill 路径），否则不要顺手修，也不要把它算作回归。
 - 前端另有少量 `node:test` `.mjs`（`web/src/lib/*.test.mjs`），未接入 npm/CI；改对应模块时手动跑。
 
