@@ -18,6 +18,8 @@
 #   ARTEX_SKIP_FRONTEND=1             Reuse server/webui/dist (for CI artifact builds).
 #   ARTEX_SKIP_NPM_CI=1               Skip npm ci while rebuilding the frontend.
 #   ARTEX_GOSUMDB=sum.golang.org      Go checksum database.
+#   ARTEX_UPDATE_REPO=owner/repo      GitHub repo the in-app updater pulls from.
+#                                     Defaults to origin's owner/repo; empty disables update.
 set -euo pipefail
 
 cd "$(cd "$(dirname "$0")" && pwd)"
@@ -99,6 +101,38 @@ if [ -z "${ARTEX_BUILD_VERSION:-}" ]; then
 fi
 # Release tags are commonly passed as v0.3.3; keep the binary version consistent.
 ARTEX_BUILD_VERSION="${ARTEX_BUILD_VERSION#v}"
+
+# 页面「一键更新」的发布源（owner/repo），编译期经 -X 注入 selfupdate.Repo。
+# 默认从 origin 解析；解析不到就留空，构建产物会禁用一键更新——这比让它去请求
+# 一个已下线/不存在的仓库要好。
+if [ -z "${ARTEX_UPDATE_REPO:-}" ] && command -v git >/dev/null 2>&1 \
+   && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  ARTEX_UPDATE_REPO="$(git remote get-url origin 2>/dev/null || true)"
+  ARTEX_UPDATE_REPO="$(printf '%s' "$ARTEX_UPDATE_REPO" \
+    | sed -E 's#^git@github\.com:#https://github.com/#; s#^ssh://git@github\.com/#https://github.com/#; s#\.git$##')"
+  case "$ARTEX_UPDATE_REPO" in
+    https://github.com/*/*) ARTEX_UPDATE_REPO="${ARTEX_UPDATE_REPO#https://github.com/}" ;;
+    *) ARTEX_UPDATE_REPO="" ;;
+  esac
+fi
+# 显式禁用：ARTEX_UPDATE_REPO=off / none / - 不注入任何仓库，产物彻底关掉一键更新。
+case "${ARTEX_UPDATE_REPO:-}" in
+  off|none|-) ARTEX_UPDATE_REPO="" ;;
+esac
+# 形状校验：注入值必须能拼成 api.github.com/repos/<owner>/<repo>，否则运行期才发现
+# 就太晚了（用户只会看到"检查更新失败"）。
+if [ -n "${ARTEX_UPDATE_REPO:-}" ]; then
+  case "$ARTEX_UPDATE_REPO" in
+    */*) ;;
+    *) warn "ARTEX_UPDATE_REPO=${ARTEX_UPDATE_REPO} 不是 owner/repo 形式，已忽略"; ARTEX_UPDATE_REPO="" ;;
+  esac
+fi
+if [ -z "${ARTEX_UPDATE_REPO:-}" ]; then
+  ARTEX_UPDATE_REPO=""
+  warn "未配置 GitHub 更新源（ARTEX_UPDATE_REPO），构建产物将禁用一键更新"
+else
+  info "更新源：${ARTEX_UPDATE_REPO}"
+fi
 ARTEX_OUTPUT_DIR="${ARTEX_OUTPUT_DIR:-dist}"
 ARTEX_PACKAGE_DIR="${ARTEX_PACKAGE_DIR:-$ARTEX_OUTPUT_DIR}"
 ARTEX_UPX_ARGS="${ARTEX_UPX_ARGS:---best --lzma}"
@@ -219,7 +253,7 @@ build_target() {
   go build \
     -tags embedui \
     -trimpath \
-    -ldflags "-s -w -buildid= -X main.version=${ARTEX_BUILD_VERSION}" \
+    -ldflags "-s -w -buildid= -X main.version=${ARTEX_BUILD_VERSION} -X github.com/Autumn-27/artex/selfupdate.Repo=${ARTEX_UPDATE_REPO}" \
     -o "$output" \
     ./cmd/artex
 
