@@ -3,19 +3,54 @@ package selfupdate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// Repo 是发布源。写死而不是做成配置项：更新源可配等于给任何能改配置的人一条
-// 远程代码执行通道，对一个渗透测试平台来说这个口子开不得。
-const Repo = "late-dream/ARTEX"
+// Repo 是发布源，格式 owner/repo，由构建时注入：
+//
+//	go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=owner/repo"
+//
+// 仍然刻意不做成运行时可改的配置项：更新源可配等于给任何能改配置的人一条远程
+// 代码执行通道，对一个渗透测试平台来说这个口子开不得。留空表示本构建没有注入
+// 更新源，一键更新整体禁用——而不是去请求一个我们不控制的仓库（上游仓库已下线，
+// 请求它只会拿到 404，用户看到的却是"检查失败"）。
+var Repo = ""
 
-// latestURL 是 GitHub 的"最新正式版"接口。它会自动跳过 prerelease 和 draft。
-const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"
+// ErrNoRepo 是本构建未配置更新源时的统一错误，供 HTTP 层原样透出。
+var ErrNoRepo = errors.New("未配置更新源：本构建没有通过 -ldflags 注入 selfupdate.Repo，一键更新已禁用")
+
+// repoPattern 限定 owner/repo 的形状。GitHub 的用户名与仓库名只允许这些字符，
+// 顺便挡住 ../、空白、协议前缀之类的注入尝试。
+var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// Configured 报告本构建是否配置了更新源。
+func Configured() bool { return strings.TrimSpace(Repo) != "" }
+
+// LatestURL 校验 owner/repo 并拼出 GitHub 的"最新正式版"接口地址。
+// 它会自动跳过 prerelease 和 draft。
+//
+// repo 走参数而不是直接读 Repo：单测要覆盖注入路径，又不该依赖构建标志。
+func LatestURL(repo string) (string, error) {
+	repo = strings.TrimSpace(repo)
+	if repo == "" {
+		return "", ErrNoRepo
+	}
+	if !repoPattern.MatchString(repo) {
+		return "", fmt.Errorf("更新源 %q 不是 owner/repo 形式", repo)
+	}
+	// 常见误注入：把 git clone 地址或 origin 原样塞进来（带 .git 后缀）。
+	// GitHub API 的路径里不能带它，否则一定 404，所以在配置期就拒掉。
+	if strings.HasSuffix(strings.ToLower(repo), ".git") {
+		return "", fmt.Errorf("更新源 %q 不应带 .git 后缀，请写成 owner/repo", repo)
+	}
+	return "https://api.github.com/repos/" + repo + "/releases/latest", nil
+}
 
 // allowedHosts 限定升级链路能访问的域名。配合下面的 checkRedirect，
 // 任何一跳被重定向到名单外的主机都会直接失败——这是防止 DNS 污染 / 中间人
@@ -86,7 +121,12 @@ func checkURL(u *url.URL) error {
 
 // FetchLatest 查询最新正式版。
 func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+	repo := strings.TrimSpace(Repo)
+	apiURL, err := LatestURL(repo)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +147,9 @@ func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
 		// 未认证的 GitHub API 是每 IP 每小时 60 次，共用出口 IP 时很容易撞上。
 		return nil, fmt.Errorf("GitHub 接口限流（每小时 60 次），请稍后再试")
 	case resp.StatusCode == http.StatusNotFound:
-		return nil, fmt.Errorf("仓库 %s 尚未发布任何正式版本", Repo)
+		// 未认证客户端访问私有仓库同样得到 404，所以这里要把两种情况都说清楚，
+		// 否则用户会以为是"还没发版"。
+		return nil, fmt.Errorf("仓库 %s 不可访问或尚未发布正式版（私有仓库需公开后才能使用一键更新）", repo)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("GitHub 返回 %d", resp.StatusCode)
 	}
