@@ -4,6 +4,38 @@
 
 ## [Unreleased]
 
+### 仓库与合规
+
+#### 变更
+
+- **补齐开源合规基线**：新增 `NOTICE`，明确本项目是 ARTEX v0.3.15 的衍生作品、保留原作者署名与 AGPL-3.0，并声明与原作者无隶属关系；README 重写为「定位 / 是什么不是什么 / 快速开始 / 架构与安全占位 / 免责声明」的结构，同时移除历史截图，不再沿用上游视觉素材。
+
+### 本地靶场
+
+#### 新增的功能
+
+- **一条命令起本地隔离靶场**：新增 `docker-compose.lab.yml`（postgres + artex + OWASP Juice Shop），使用独立 compose 项目名，与生产编排并存互不影响。artex 只监听宿主机 `127.0.0.1:8787/8788`，靶场仅在 `labnet` 内可达、不映射宿主机端口；靶场镜像固定 digest，避免 `latest` 漂移。LLM key 放在 `.env.lab`（已被忽略，不入库）。
+- **新增授权范围配置占位** `deploy/lab/lab-policy.example.json`：列出允许的本机/私网网段与靶场容器名，供后续 scope 能力读取（当前**尚未生效**）。
+
+### 测试基础设施
+
+#### 修复的问题
+
+- **修复测试清理顺序导致的跨轮脏数据**：35 处测试改用 `t.Cleanup` 关闭数据库连接。此前 `defer d.Close()` 在函数返回时先于 `t.Cleanup` 执行，删行清理会落在已关闭的连接上并被静默丢弃，固定名数据（如 `llm_profiles` 的 `t-pool-*`）永久残留，同一数据库跑第二轮 `go test ./...` 会直接撞唯一键。
+- **修复跨包测试的偶发死锁（40P01）**：`evidence`/`llmrec` 的 `TestMain` 改为先取咨询锁 7337741002 再 `db.Open`——后者每次都会重跑 `schema.sql`，DDL 落在锁外会和并行包的读写抢表锁。
+
+### 前端
+
+#### 修复的问题
+
+- **通过 Biome 全量检查并修复可访问性问题**：统一格式与导入顺序，补充 `label` 与控件的关联、SVG 标题、键盘事件处理与空代码块说明，Promise 不再悬空。无业务逻辑与依赖变更（`package-lock.json` 未动）。
+
+### 持续集成
+
+#### 新增的功能
+
+- **新增 CI 门禁**：`push main` 与 PR 触发，包含 go（postgres 服务容器 + build/vet/test）、web（Biome / tsc / 静态导出）、build（`CGO_ENABLED=0` 纯后端编译）三个 job；`release.yml` 的发布流程保持不变。
+
 ## [0.3.15] - 2026-10-07
 
 ### 拦截
