@@ -46,6 +46,26 @@ ARTEX（本仓库，代号 **Cordon**）是一个在**本地隔离靶场**里做
 - 配置样例：`config.example.json` → 复制为 `config.json`，**必须改 `database` 与 `skill_dir`**
 - 靶场授权范围占位：`deploy/lab/lab-policy.example.json`（第 2/3 周 scope 包实现后才会被读取）
 
+## 更新升级
+
+页面「系统设置 → 版本与更新」的一键更新**不依赖上游仓库**（`Autumn-27/ARTEX` 已不可访问）。更新源在**构建期**注入，不是运行时配置：
+
+```bash
+# 默认从 git remote origin 解析出 owner/repo
+./build.sh
+
+# 显式指定（覆盖自动解析）
+ARTEX_UPDATE_REPO=<owner>/<repo> ./build.sh
+
+# 或者直接注入 ldflags
+go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=<owner>/<repo>" ./cmd/artex
+```
+
+- 解析不到 GitHub 地址时，构建会打印提示，产物**禁用**一键更新：`/api/update/check` 直接返回「未配置更新源」，界面显示禁用状态，不会去请求一个已下线的仓库。
+- **不要依赖原仓库**：上游 `Autumn-27/ARTEX` 已下线，本分支的 Release 只能来自你自己的仓库。
+- 注意：GitHub 未认证 API 对**私有仓库**返回 404，所以仓库公开前一键更新仍不可用；此时请手动下载 Release 压缩包替换。
+- 发布包命名 `artex-<版本>-<os>-<arch>.zip` 与 `SHA256SUMS` 校验逻辑未变；下载仍只允许 GitHub 域名。
+
 ## 架构概览
 
 > **TODO（第 1 周）**：架构文档待写 → [`docs/architecture.md`](docs/architecture.md)
