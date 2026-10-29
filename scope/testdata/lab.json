@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "mode": "lab",
+  "allow": [
+    { "type": "cidr", "value": "127.0.0.0/8", "note": "本机回环" },
+    { "type": "cidr", "value": "172.16.0.0/12", "note": "Docker 默认网段 / 私网" },
+    { "type": "cidr", "value": "192.168.0.0/16", "note": "私网" },
+    { "type": "domain", "value": "vulnlab", "note": "靶场容器名" }
+  ],
+  "deny": [
+    { "type": "cidr", "value": "169.254.169.254/32", "note": "云元数据示例（默认已拒绝，这里演示显式 deny）" }
+  ],
+  "budget": {
+    "max_requests_per_target": 500,
+    "max_concurrent_per_target": 2,
+    "max_duration_seconds": 600
+  },
+  "window": null
+}

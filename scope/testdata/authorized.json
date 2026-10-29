@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "mode": "authorized",
+  "allow": [
+    { "type": "domain", "value": "vulnlab", "note": "精确域名（靶场容器名）" },
+    { "type": "domain", "value": "*.lab.internal", "note": "通配子域（匹配多级、不含 apex）" },
+    { "type": "cidr", "value": "192.0.2.0/24", "note": "文档网段，模拟授权的外部目标" }
+  ],
+  "deny": [
+    { "type": "port", "value": "22", "note": "示例：禁止 SSH 端口（port 规则只允许出现在 deny）" }
+  ],
+  "budget": {
+    "max_requests_per_target": 100,
+    "max_concurrent_per_target": 1,
+    "max_duration_seconds": 300
+  },
+  "window": null
+}
