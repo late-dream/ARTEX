@@ -1,0 +1,21 @@
+[84309.094449] [scfilter] uid:10236 tgid:6510 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+[84309.094459] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84309.094478] [scfilter] uid:10236 tgid:6510 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+[84309.094480] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84311.225589] [scfilter] uid:10236 tgid:6510 comm:perfetto_hprof_ exit [EXIT/status=0/0x0] pc:7880b83b84 lr:7880b6d990 sp:75b24fa680 pcsym:libc.so!0xb84 lrsym:libc.so!0x2990
+[84316.242100] [scfilter] uid:10236 tgid:6551 comm:crash_dump64 exit_group [EXIT/status=0/0x0] pc:7a6cccfb28 lr:7a6cc68fcc sp:7fc0a4c230 pcsym:libc.so!0x85b28 lrsym:libc.so!0x1efcc
+[84316.242350] [scfilter] uid:10236 tgid:6553 comm:.sichuanol.cbgc exit_group [EXIT/status=0/0x0] pc:78a3762458 lr:78a3742f3c sp:78a25f4ec0 pcsym:linker64!0x70458 lrsym:linker64!0x50f3c
+[84316.294145] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 openat [FRIDA/frida] pc:7a6ccced48 lr:7a6cc72744 sp:7fc0a4a0c0 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84316.294160] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84316.338019] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 openat [FRIDA/frida] pc:7a6ccced48 lr:7a6cc72744 sp:7fc0a4a590 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84316.338029] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84316.338039] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 openat [FRIDA/frida] pc:7a6ccced48 lr:7a6cc72744 sp:7fc0a4a570 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84316.338042] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84316.338064] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 openat [FRIDA/frida] pc:7a6ccced48 lr:7a6cc72744 sp:7fc0a4a590 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84316.338067] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84316.338074] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 openat [FRIDA/frida] pc:7a6ccced48 lr:7a6cc72744 sp:7fc0a4a570 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84316.338078] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84316.474793] [scfilter] uid:10236 tgid:6552 comm:crash_dump64 exit_group [EXIT/status=0/0x0] pc:7a6cccfb28 lr:7a6cc68fcc sp:7fc0a4d940 pcsym:libc.so!0x85b28 lrsym:libc.so!0x1efcc
+[84316.474886] [scfilter] uid:10236 tgid:6510 comm:.sichuanol.cbgc exit [EXIT/status=0/0x0] pc:78a3762478 lr:78a3742668 sp:78a25f4fc0 pcsym:linker64!0x70478 lrsym:linker64!0x50668
+[84316.474929] [scfilter] uid:10236 tgid:6510 comm:.sichuanol.cbgc rt_tgsigqueueinfo [SIGNAL/SIGILL(4)/crash=1] pc:78a3750510 lr:78a379445c sp:78a369f770 pcsym:linker64!0x5e510 lrsym:linker64!0x45c target_tgid:6510 target_tid:6510 pidfd:-1 flags:0 info:78a369fda0
+[84316.475720] [scfilter] uid:10236 tgid:6554 comm:.sichuanol.cbgc exit_group [EXIT/status=0/0x0] pc:78a3762458 lr:78a3742f3c sp:78a25f4ec0 pcsym:linker64!0x70458 lrsym:linker64!0x50f3c

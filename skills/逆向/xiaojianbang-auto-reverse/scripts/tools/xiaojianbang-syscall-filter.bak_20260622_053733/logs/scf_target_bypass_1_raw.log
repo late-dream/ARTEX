@@ -1,0 +1,46 @@
+[84112.957445] [scfilter] uid:10236 tgid:6357 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+[84112.957455] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84112.957476] [scfilter] uid:10236 tgid:6357 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+[84112.957479] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.658973] [scfilter] uid:10236 tgid:6357 comm:perfetto_hprof_ exit [EXIT/status=0/0x0] pc:7880b83b84 lr:7880b6d990 sp:75b24fa680 pcsym:libc.so!0xb84 lrsym:libc.so!0xa990
+[84113.817839] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//data/local/su] pc:7880bc6d68 lr:74bcec2f94 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4bf94 path:/data/local/su
+[84113.817848] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817856] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//data/local/bin/su] pc:7880bc6d68 lr:74bcec2fcc sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4bfcc path:/data/local/bin/su
+[84113.817858] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817864] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//data/local/xbin/su] pc:7880bc6d68 lr:74bcec3004 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c004 path:/data/local/xbin/su
+[84113.817866] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817870] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//sbin/su] pc:7880bc6d68 lr:74bcec303c sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c03c path:/sbin/su
+[84113.817872] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817875] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//su/] pc:7880bc6d68 lr:74bcec3074 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c074 path:/su/bin/su
+[84113.817877] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817880] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/su] pc:7880bc6d68 lr:74bcec30ac sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c0ac path:/system/bin/su
+[84113.817882] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817886] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/.ext/su] pc:7880bc6d68 lr:74bcec30e4 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c0e4 path:/system/bin/.ext/su
+[84113.817888] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817892] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/failsafe/su] pc:7880bc6d68 lr:74bcec311c sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c11c path:/system/bin/failsafe/su
+[84113.817894] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817898] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/sd/xbin/su] pc:7880bc6d68 lr:74bcec3154 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c154 path:/system/sd/xbin/su
+[84113.817900] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817905] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/usr/we-need-root] pc:7880bc6d68 lr:74bcec318c sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c18c path:/system/usr/we-need-root/su
+[84113.817906] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84113.817910] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [ROOT//system/xbin/su] pc:7880bc6d68 lr:74bcec31c4 sp:755678d0d0 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x4c1c4 path:/system/xbin/su
+[84113.817912] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84115.940141] [scfilter] uid:10236 tgid:6357 comm:Thread-2 exit [EXIT/status=0/0x0] pc:7880bc7b48 lr:7880b6d99c sp:755668f680 pcsym:libc.so!0x1b48 lrsym:libc.so!0x299c
+[84115.982054] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc faccessat [FRIDA/frida] pc:7880bc6d68 lr:74bcec7da0 sp:755678ca90 pcsym:libc.so!0xd68 lrsym:libDexHelper.so!0x50da0 path:/memfd:frida-agent-64.so (deleted)
+[84115.982063] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84116.060207] [scfilter] uid:10236 tgid:6389 comm:.sichuanol.cbgc exit_group [EXIT/status=0/0x0] pc:78a3762458 lr:78a3742f3c sp:78a25f4ec0 pcsym:linker64!0x70458 lrsym:linker64!0x50f3c
+[84116.060335] [scfilter] uid:10236 tgid:6387 comm:crash_dump64 exit_group [EXIT/status=0/0x0] pc:743f6d2b28 lr:743f66bfcc sp:7ff7dac670 pcsym:libc.so!0x85b28 lrsym:libc.so!0x1efcc
+[84116.066407] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 openat [FRIDA/frida] pc:743f6d1d48 lr:743f675744 sp:7ff7daa500 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84116.066416] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84116.117058] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 openat [FRIDA/frida] pc:743f6d1d48 lr:743f675744 sp:7ff7daa9d0 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84116.117069] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84116.117078] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 openat [FRIDA/frida] pc:743f6d1d48 lr:743f675744 sp:7ff7daa9b0 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84116.117080] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84116.117104] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 openat [FRIDA/frida] pc:743f6d1d48 lr:743f675744 sp:7ff7daa9d0 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84116.117106] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84116.117114] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 openat [FRIDA/frida] pc:743f6d1d48 lr:743f675744 sp:7ff7daa9b0 pcsym:libc.so!0x84d48 lrsym:libc.so!0x28744 path:/memfd:frida-agent-64.so (deleted)
+[84116.117116] [scfilter] -> FAKE ret=-2 for uid:10236 openat
+[84116.242133] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc exit [EXIT/status=0/0x0] pc:78a3762478 lr:78a3742668 sp:78a25f4fc0 pcsym:linker64!0x70478 lrsym:linker64!0x50668
+[84116.242186] [scfilter] uid:10236 tgid:6388 comm:crash_dump64 exit_group [EXIT/status=0/0x0] pc:743f6d2b28 lr:743f66bfcc sp:7ff7dadd80 pcsym:libc.so!0x85b28 lrsym:libc.so!0x1efcc
+[84116.242203] [scfilter] uid:10236 tgid:6357 comm:.sichuanol.cbgc rt_tgsigqueueinfo [SIGNAL/SIGSEGV(11)/crash=1] pc:78a3750510 lr:78a379445c sp:789d89f6c0 pcsym:linker64!0x5e510 lrsym:linker64!0x45c target_tgid:6357 target_tid:6380 pidfd:-1 flags:0 info:789d89fda0
+[84116.243974] [scfilter] uid:10236 tgid:6390 comm:.sichuanol.cbgc exit_group [EXIT/status=0/0x0] pc:78a3762458 lr:78a3742f3c sp:78a25f4ec0 pcsym:linker64!0x70458 lrsym:linker64!0x50f3c

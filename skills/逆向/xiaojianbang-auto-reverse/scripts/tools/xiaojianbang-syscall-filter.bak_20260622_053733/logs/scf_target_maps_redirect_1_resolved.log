@@ -1,0 +1,26 @@
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[ROOT//data/local/su] faccessat path:/data/local/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//data/local/bin/su] faccessat path:/data/local/bin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//data/local/xbin/su] faccessat path:/data/local/xbin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//sbin/su] faccessat path:/sbin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//su/] faccessat path:/su/bin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/su] faccessat path:/system/bin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/.ext/su] faccessat path:/system/bin/.ext/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/failsafe/su] faccessat path:/system/bin/failsafe/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/sd/xbin/su] faccessat path:/system/sd/xbin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/usr/we-need-root] faccessat path:/system/usr/we-need-root/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)
+[ROOT//system/xbin/su] faccessat path:/system/xbin/su
+        [pc] libc.so!0xd68   [lr] anon:789ddfe000+0x140c   (comm:.sichuanol.cbgc)

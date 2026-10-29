@@ -1,0 +1,26 @@
+[84469.234028] [scfilter] uid:10236 tgid:6729 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+[84469.234033] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84469.234054] [scfilter] uid:10236 tgid:6729 comm:main faccessat [AOSP/qemu] pc:7880bc6d68 lr:7880b587fc sp:7ffc7f5f80 pcsym:libc.so!0xd68 lrsym:libc.so!0x167fc path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+[84469.234057] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849243] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//data/local/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/data/local/su
+[84470.849253] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849305] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//data/local/bin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/data/local/bin/su
+[84470.849308] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849448] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//data/local/xbin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/data/local/xbin/su
+[84470.849452] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849535] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//sbin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/sbin/su
+[84470.849538] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849626] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//su/] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/su/bin/su
+[84470.849630] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849712] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/bin/su
+[84470.849715] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849802] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/.ext/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/bin/.ext/su
+[84470.849805] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849881] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/bin/failsafe/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/bin/failsafe/su
+[84470.849885] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.849948] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/sd/xbin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/sd/xbin/su
+[84470.849951] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.850067] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/usr/we-need-root] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/usr/we-need-root/su
+[84470.850070] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat
+[84470.850096] [scfilter] uid:10236 tgid:6729 comm:.sichuanol.cbgc faccessat [ROOT//system/xbin/su] pc:7880bc6d68 lr:789ddff40c sp:75454400d0 pcsym:libc.so!0xd68 lrsym:anon:789ddfe000+0x140c path:/system/xbin/su
+[84470.850098] [scfilter] -> FAKE ret=-2 for uid:10236 faccessat

@@ -1,0 +1,54 @@
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[EXIT/status=0/0x0] exit
+        [pc] libc.so!0xb84   [lr] libc.so!0xa990   (comm:perfetto_hprof_)
+[ROOT//data/local/su] faccessat path:/data/local/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4bf94   (comm:.sichuanol.cbgc)
+[ROOT//data/local/bin/su] faccessat path:/data/local/bin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4bfcc   (comm:.sichuanol.cbgc)
+[ROOT//data/local/xbin/su] faccessat path:/data/local/xbin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c004   (comm:.sichuanol.cbgc)
+[ROOT//sbin/su] faccessat path:/sbin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c03c   (comm:.sichuanol.cbgc)
+[ROOT//su/] faccessat path:/su/bin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c074   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/su] faccessat path:/system/bin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c0ac   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/.ext/su] faccessat path:/system/bin/.ext/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c0e4   (comm:.sichuanol.cbgc)
+[ROOT//system/bin/failsafe/su] faccessat path:/system/bin/failsafe/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c11c   (comm:.sichuanol.cbgc)
+[ROOT//system/sd/xbin/su] faccessat path:/system/sd/xbin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c154   (comm:.sichuanol.cbgc)
+[ROOT//system/usr/we-need-root] faccessat path:/system/usr/we-need-root/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c18c   (comm:.sichuanol.cbgc)
+[ROOT//system/xbin/su] faccessat path:/system/xbin/su
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x4c1c4   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit
+        [pc] libc.so!0x1b48   [lr] libc.so!0x299c   (comm:Thread-2)
+[FRIDA/frida] faccessat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0xd68   [lr] libDexHelper.so!0x50da0   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit_group
+        [pc] linker64!0x70458   [lr] linker64!0x50f3c   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit_group
+        [pc] libc.so!0x85b28   [lr] libc.so!0x1efcc   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[EXIT/status=0/0x0] exit
+        [pc] linker64!0x70478   [lr] linker64!0x50668   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit_group
+        [pc] libc.so!0x85b28   [lr] libc.so!0x1efcc   (comm:crash_dump64)
+[SIGNAL/SIGSEGV(11)/crash=1] rt_tgsigqueueinfo target_tgid:6357 target_tid:6380 pidfd:-1 flags:0 info:789d89fda0
+        [pc] linker64!0x5e510   [lr] linker64!0x45c   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit_group
+        [pc] linker64!0x70458   [lr] linker64!0x50f3c   (comm:.sichuanol.cbgc)

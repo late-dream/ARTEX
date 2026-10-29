@@ -1,0 +1,28 @@
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_hw_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[AOSP/qemu] faccessat path:/dev/__properties__/u:object_r:qemu_sf_lcd_density_prop:s0
+        [pc] libc.so!0xd68   [lr] libc.so!0x167fc   (comm:main)
+[EXIT/status=0/0x0] exit
+        [pc] libc.so!0xb84   [lr] libc.so!0x2990   (comm:perfetto_hprof_)
+[EXIT/status=0/0x0] exit_group
+        [pc] libc.so!0x85b28   [lr] libc.so!0x1efcc   (comm:crash_dump64)
+[EXIT/status=0/0x0] exit_group
+        [pc] linker64!0x70458   [lr] linker64!0x50f3c   (comm:.sichuanol.cbgc)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[FRIDA/frida] openat path:/memfd:frida-agent-64.so (deleted)
+        [pc] libc.so!0x84d48   [lr] libc.so!0x28744   (comm:crash_dump64)
+[EXIT/status=0/0x0] exit_group
+        [pc] libc.so!0x85b28   [lr] libc.so!0x1efcc   (comm:crash_dump64)
+[EXIT/status=0/0x0] exit
+        [pc] linker64!0x70478   [lr] linker64!0x50668   (comm:.sichuanol.cbgc)
+[SIGNAL/SIGILL(4)/crash=1] rt_tgsigqueueinfo target_tgid:6510 target_tid:6510 pidfd:-1 flags:0 info:78a369fda0
+        [pc] linker64!0x5e510   [lr] linker64!0x45c   (comm:.sichuanol.cbgc)
+[EXIT/status=0/0x0] exit_group
+        [pc] linker64!0x70458   [lr] linker64!0x50f3c   (comm:.sichuanol.cbgc)
