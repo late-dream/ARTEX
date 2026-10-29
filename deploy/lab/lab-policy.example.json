@@ -1,16 +1,19 @@
 {
-  "_comment": "本地靶场授权范围（RoE）配置占位。第 2/3 周 scope 包实现后才会被读取；当前仅定义格式，不代表已生效。",
-  "_comment_allow": "只允许本机回环、Docker/私网网段与靶场容器名；默认拒绝其余一切。",
-  "_comment_usage": "用 docker-compose.lab.yml 启动后，将其挂载到容器内约定路径（如 /app/config/lab-policy.json）即可，届时由 scope 包加载。",
   "version": 1,
-  "mode": "deny-by-default",
+  "mode": "lab",
   "allow": [
-    { "kind": "cidr", "value": "127.0.0.0/8", "note": "本机回环" },
-    { "kind": "cidr", "value": "172.16.0.0/12", "note": "Docker 默认网段 / 私网" },
-    { "kind": "cidr", "value": "192.168.0.0/16", "note": "私网" },
-    { "kind": "host", "value": "target", "note": "docker-compose.lab.yml 里的 Juice Shop 服务名" },
-    { "kind": "host", "value": "localhost", "note": "本机" },
-    { "kind": "host", "value": "127.0.0.1", "note": "本机" }
+    { "type": "cidr", "value": "127.0.0.0/8", "note": "本机回环" },
+    { "type": "cidr", "value": "172.16.0.0/12", "note": "Docker 默认网段 / 私网" },
+    { "type": "cidr", "value": "192.168.0.0/16", "note": "私网" },
+    { "type": "domain", "value": "vulnlab", "note": "靶场容器名" }
   ],
-  "deny": []
+  "deny": [
+    { "type": "cidr", "value": "169.254.169.254/32", "note": "云元数据示例（默认已拒绝，这里演示显式 deny）" }
+  ],
+  "budget": {
+    "max_requests_per_target": 500,
+    "max_concurrent_per_target": 2,
+    "max_duration_seconds": 600
+  },
+  "window": null
 }
