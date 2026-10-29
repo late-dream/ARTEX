@@ -118,6 +118,81 @@ function sortNodes(nodes: TreeNode[]): void {
   }
 }
 
+// ── 功能分类分组 ───────────────────────────────────────────────────────────
+// 后端返回 category（相对技能根的分类路径，如 "渗透测试/漏洞挖掘"）。技能页按
+// 文件夹层级分组展示，分组可折叠；直接放在 skills/ 根下的 skill（新建/上传的
+// 默认落点）归入「未分类」。
+interface SkillGroup {
+  name: string;
+  path: string; // slug: "渗透测试/漏洞挖掘"
+  children: SkillGroup[];
+  skills: SkillItem[];
+}
+
+function buildSkillGroups(items: SkillItem[]): SkillGroup {
+  const root: SkillGroup = { name: "", path: "", children: [], skills: [] };
+  const byPath = new Map<string, SkillGroup>([["", root]]);
+  for (const s of items) {
+    let parent = root;
+    let acc = "";
+    for (const seg of (s.category ?? "").split("/")) {
+      if (!seg) continue;
+      acc = acc ? `${acc}/${seg}` : seg;
+      let node = byPath.get(acc);
+      if (!node) {
+        node = { name: seg, path: acc, children: [], skills: [] };
+        byPath.set(acc, node);
+        parent.children.push(node);
+      }
+      parent = node;
+    }
+    parent.skills.push(s);
+  }
+  const sortGroup = (g: SkillGroup) => {
+    g.skills.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+    g.children.sort((a, b) => a.name.localeCompare(b.name, "zh"));
+    for (const c of g.children) sortGroup(c);
+  };
+  sortGroup(root);
+  return root;
+}
+
+function countGroupSkills(g: SkillGroup): number {
+  return g.skills.length + g.children.reduce((n, c) => n + countGroupSkills(c), 0);
+}
+
+// 左侧列表是「分类分组头 + skill 行」的扁平序列：分组头负责折叠，skill 行沿用
+// 原来的文件树交互。折叠分组时它的整棵子树都不进序列。
+type SkillRow = { type: "group"; group: SkillGroup; depth: number } | { type: "skill"; skill: SkillItem };
+
+function flattenSkillGroups(groups: SkillGroup[], collapsed: Set<string>, depth: number): SkillRow[] {
+  const rows: SkillRow[] = [];
+  for (const g of groups) {
+    rows.push({ type: "group", group: g, depth });
+    if (collapsed.has(g.path)) continue;
+    for (const s of g.skills) rows.push({ type: "skill", skill: s });
+    rows.push(...flattenSkillGroups(g.children, collapsed, depth + 1));
+  }
+  return rows;
+}
+
+function buildSkillRows(root: SkillGroup, collapsed: Set<string>): SkillRow[] {
+  const rows: SkillRow[] = [];
+  if (root.skills.length > 0) {
+    // 只有存在分类时才需要「未分类」这个分组头；全扁平布局直接列出来。
+    if (root.children.length > 0) {
+      rows.push({
+        type: "group",
+        group: { name: "未分类", path: "", children: [], skills: root.skills },
+        depth: 0,
+      });
+    }
+    for (const s of root.skills) rows.push({ type: "skill", skill: s });
+  }
+  rows.push(...flattenSkillGroups(root.children, collapsed, 0));
+  return rows;
+}
+
 // ── State types ───────────────────────────────────────────────────────────
 type Selected = { skill: string; path: null } | { skill: string; path: string };
 
@@ -306,6 +381,8 @@ export default function SkillsPage() {
   const [selected, setSelected] = React.useState<Selected | null>(null);
   const [visibility, setVisibility] = React.useState<Record<string, string[]>>({});
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
+  // 分类分组的折叠状态（键是分类路径，如 "渗透测试/漏洞挖掘"；"" 表示未分类）。
+  const [collapsedGroups, setCollapsedGroups] = React.useState<Set<string>>(new Set());
 
   // file editor
   const [fileContent, setFileContent] = React.useState("");
@@ -464,6 +541,14 @@ export default function SkillsPage() {
   }, [selected]);
 
   // ── Expand helpers ────────────────────────────────────────────────────────
+  function toggleGroup(path: string) {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  }
   function toggleExpanded(key: string) {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -812,12 +897,16 @@ export default function SkillsPage() {
 
   const selectedSkill = selected ? (skills.find((s) => s.name === selected.skill) ?? null) : null;
 
+  // 技能按功能文件夹分组（后端 category），分组可折叠；见 buildSkillGroups。
+  const skillGroups = React.useMemo(() => buildSkillGroups(skills), [skills]);
+  const skillRows = React.useMemo(() => buildSkillRows(skillGroups, collapsedGroups), [skillGroups, collapsedGroups]);
+
   return (
     <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
       <div className="flex items-center gap-3 border-b px-4 py-2.5 lg:px-6">
         <div className="flex flex-col gap-0.5">
           <h1 className="text-sm font-semibold leading-tight">Skill</h1>
-          <p className="text-muted-foreground text-xs">技能库 · agentskills.io 规范 · 按 Agent 授权可见</p>
+          <p className="text-muted-foreground text-xs">技能库 · 按功能分类 · 按 Agent 授权可见</p>
         </div>
         {/* 缺口清单：agent 点名调用、但库里没有的 skill —— 直接是该补什么的依据。 */}
         {missing.length > 0 && (
@@ -879,7 +968,35 @@ export default function SkillsPage() {
               widening the rows past the sidebar. */}
           <ScrollArea className="flex-1 [&>[data-slot=scroll-area-viewport]>div]:!block">
             <div className="p-1">
-              {skills.map((s) => {
+              {skillRows.map((row) => {
+                // 分类分组头：可折叠，显示该分类下的 skill 总数。
+                if (row.type === "group") {
+                  const g = row.group;
+                  const isCollapsed = collapsedGroups.has(g.path);
+                  return (
+                    <button
+                      key={`group:${g.path}`}
+                      type="button"
+                      className="mt-1 flex w-full min-w-0 cursor-pointer select-none items-center gap-1 rounded px-1 py-1 text-left text-[11px] font-medium text-muted-foreground hover:bg-muted"
+                      style={{ paddingLeft: 4 + row.depth * 10 }}
+                      onClick={() => toggleGroup(g.path)}
+                      aria-expanded={!isCollapsed}
+                      title={g.path || "未分类"}
+                    >
+                      <ChevronRightIcon
+                        className={cn("size-3 shrink-0 transition-transform", !isCollapsed && "rotate-90")}
+                      />
+                      {isCollapsed ? (
+                        <FolderIcon className="size-3 shrink-0 text-blue-500/70" />
+                      ) : (
+                        <FolderOpenIcon className="size-3 shrink-0 text-blue-500/70" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{g.name}</span>
+                      <span className="shrink-0 tabular-nums">{countGroupSkills(g)}</span>
+                    </button>
+                  );
+                }
+                const s = row.skill;
                 const isOpen = expanded.has(s.name);
                 const tree = buildTree(s.files);
                 const isSkillSelected = selected?.skill === s.name && selected.path === null;
@@ -996,6 +1113,9 @@ export default function SkillsPage() {
             <div className="max-w-5xl space-y-5">
               <div>
                 <h2 className="font-mono text-base font-semibold">{selectedSkill.name}</h2>
+                {selectedSkill.category && (
+                  <p className="text-muted-foreground mt-0.5 text-xs">分类：{selectedSkill.category}</p>
+                )}
                 {selectedSkill.description && (
                   <p className="mt-1 text-sm text-muted-foreground">{selectedSkill.description}</p>
                 )}

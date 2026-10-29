@@ -1191,6 +1191,7 @@ export interface MCPTool {
 // description covers both "what the skill does" and "when to use it".
 export interface SkillItem {
   name: string; // unique key = directory name
+  category?: string; // 相对技能根的分类路径，如 "渗透测试/漏洞挖掘"；根目录下为空
   description?: string; // required per spec; covers what + when to use
   license?: string; // optional: SPDX identifier or free text
   compatibility?: string; // optional: environment requirements
