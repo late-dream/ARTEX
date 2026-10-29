@@ -41,6 +41,7 @@
 #### 变更
 
 - **一键更新源改为构建期注入**：`selfupdate.Repo` 由写死的常量改为可通过 `-ldflags -X github.com/Autumn-27/artex/selfupdate.Repo=owner/repo` 注入的变量，`build.sh` 默认从 `git remote origin` 解析并新增 `ARTEX_UPDATE_REPO` 覆盖。解析不到 GitHub 地址时构建产物**禁用**一键更新：`/api/update/check` 直接返回「未配置更新源」，更新卡片标注禁用，不再去请求已下线的上游仓库。发布包命名 `artex-<版本>-<os>-<arch>.zip` 与 SHA256SUMS 校验、GitHub 域名白名单均保持不变。
+- **Docker 镜像也注入更新源**：`Dockerfile` 新增 `ARTEX_UPDATE_REPO` build arg 并写入 `-X .../selfupdate.Repo`，`docker-compose.yml` 与 `docker-compose.lab.yml` 默认传 `late-dream/ARTEX`；这样用 compose 重新构建的镜像不会再显示「仓库 Autumn-27/artex 尚未发布任何正式版本」。生产编排同时新增 `ARTEX_GOPROXY`（默认 `goproxy.cn`），修复本机 `go mod download` 超时导致无法构建镜像的问题。
 
 ## [0.3.15] - 2026-10-07
 

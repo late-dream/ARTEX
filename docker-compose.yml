@@ -16,7 +16,13 @@ services:
 
   artex:
     image: artex:local
-    build: .
+    build:
+      context: .
+      args:
+        # 一键更新源固定指向本仓库，避免回落到已下线的上游（Autumn-27/ARTEX）。
+        ARTEX_UPDATE_REPO: ${ARTEX_UPDATE_REPO:-late-dream/ARTEX}
+        # 本机直连 proxy.golang.org 会超时；能直连官方源的环境把这行删掉即可。
+        GOPROXY: ${ARTEX_GOPROXY:-https://goproxy.cn,direct}
     depends_on:
       postgres:
         condition: service_healthy

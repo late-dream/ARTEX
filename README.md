@@ -62,6 +62,7 @@ go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=<owner>/<repo>"
 ```
 
 - 解析不到 GitHub 地址时，构建会打印提示，产物**禁用**一键更新：`/api/update/check` 直接返回「未配置更新源」，界面显示禁用状态，不会去请求一个已下线的仓库。
+- **Docker 构建同样注入**：`Dockerfile` 新增 `ARTEX_UPDATE_REPO` build arg，`docker-compose.yml` / `docker-compose.lab.yml` 默认传 `late-dream/ARTEX`，所以 `docker compose build`（或 `up -d --build`）出来的镜像不会再去请求上游仓库。本机直连 `proxy.golang.org` 超时时，可加 `ARTEX_GOPROXY=https://goproxy.cn,direct`。
 - **不要依赖原仓库**：上游 `Autumn-27/ARTEX` 已下线，本分支的 Release 只能来自你自己的仓库。
 - 注意：GitHub 未认证 API 对**私有仓库**返回 404，所以仓库公开前一键更新仍不可用；此时请手动下载 Release 压缩包替换。
 - 发布包命名 `artex-<版本>-<os>-<arch>.zip` 与 `SHA256SUMS` 校验逻辑未变；下载仍只允许 GitHub 域名。

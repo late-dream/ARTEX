@@ -44,6 +44,9 @@ services:
         # 本机 proxy.golang.org 不可达，构建期改走 goproxy.cn；
         # 无网络限制的环境可以删掉这一项，回到 Dockerfile 的默认值。
         GOPROXY: https://goproxy.cn,direct
+        # 页面「一键更新」的发布源：固定指向本仓库，不要回落到已下线的上游
+        # （Autumn-27/ARTEX）。仓库私有期间仍会 404，公开后才可用。
+        ARTEX_UPDATE_REPO: ${ARTEX_UPDATE_REPO:-late-dream/ARTEX}
     depends_on:
       postgres:
         condition: service_healthy

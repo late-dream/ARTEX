@@ -13,6 +13,10 @@ FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS backend
 # `--build-arg GOPROXY=https://goproxy.cn,direct` 覆盖（docker-compose.lab.yml 就是这么做的）。
 ARG GOPROXY=https://proxy.golang.org,direct
 ENV GOPROXY=$GOPROXY
+# 页面「一键更新」的发布源（owner/repo），由 compose 的 build.args 注入。
+# 留空表示本镜像未配置更新源：界面会显示"未配置更新源"并禁用一键更新，
+# 而不是像旧版那样去请求一个已下线/不存在的仓库。
+ARG ARTEX_UPDATE_REPO=
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -21,7 +25,9 @@ COPY --from=frontend /src/web/out/ ./server/webui/dist/
 ARG TARGETOS
 ARG TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags embedui -ldflags="-s -w" -o /out/artex ./cmd/artex
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -tags embedui \
+    -ldflags="-s -w -X github.com/Autumn-27/artex/selfupdate.Repo=${ARTEX_UPDATE_REPO}" \
+    -o /out/artex ./cmd/artex
 
 FROM python:3.12-slim-bookworm
 # 常用工具：ripgrep / curl / vim，加一批 recon 常备件（按需增删）。
