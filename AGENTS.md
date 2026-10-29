@@ -20,7 +20,7 @@ ARTEX 是「LLM 多 agent 驱动的自主渗透测试系统」：一个 Go 后�
 | `notify` / `report` / `evidence` | 漏洞通知渠道、Markdown 报告、证据快照 |
 | `llmpool` / `llmrec` / `mcphttp` | LLM 故障转移、请求录制、远程 MCP 客户端 |
 | `sidequestion` / `selfupdate` | `/btw` 旁问；GitHub Release 一键更新协议 |
-| `skills` | 运行时 skill 目录（SKILL.md + 可选 scripts），随发布包与二进制一起分发 |
+| `skills` | 运行时 skill 目录（SKILL.md + 可选 scripts），支持按功能分文件夹：`skills/<分类>/<名称>/SKILL.md`；随发布包与二进制一起分发 |
 | `web` | Next.js 16 App Router + shadcn/radix + Biome 前端 |
 
 - PostgreSQL 是唯一业务数据源；SQLite 只做 `traffic/` 的本地索引。两者都是纯 Go 驱动，构建不需要 CGO。
@@ -91,6 +91,7 @@ docker rm -f artex-pg-test   # 用完清理
 - 咨询锁保留键：7337741001（schema 迁移）、7337741002（跨包测试）、7337741003（company scope）、7337741004（finding evidence）、7337741010（复测）。这是手工约定，只有 `db/company_lock_test.go`、`db/finding_traffic_archive_test.go` 校验部分组合，别指望测试兜底；新增锁取别的值。
 - server ↔ agent 用包级钩子装配：`agent.PromptOverride`、`ToolResolve`、`ToolAugment`、`WrapupOverride`、`FindingTrafficBindingEnabled`；nil 表示功能关闭，写测试要保存/恢复。
 - 新增内置 agent / 工具 / 提示词的落点：`db/db.go` 的 `builtinAgents`（行 + 变量）、`agent/toolcatalog.go`（工具定义，启动时 `server/assembly.go` 的 `wireTools` 播种）、`agent/promptcatalog.go`（默认提示词，`seedPrompts` 播种）。DB 只存可编辑副本，工具 handler 永远在代码里。
+- skill 的文件发现/解析统一走 `server/skillfs.go`（`walkSkillDirs` / `loadSkills` / `resolveSkillDir`）：支持任意深度分类目录，且只把 `SKILL.md` 当 skill。不要换回 norma 的 `skill.LoadDir`——它只扫一层，还会把 skill 目录里的 `README.md` / `SCENARIOS.md` 变成假 skill。skill 名 = 目录 basename，是 `agent_skill_visibility` 的键：分类目录可随便改名移动，但不同分类下不要重名。
 - 命名：PG handler 前缀 `pgXxx`、skill 文件 handler 前缀 `fsXxx`；agent 工具名与 JSON 字段用 snake_case。
 - 注释写「为什么」；踩坑类的历史原因值得保留。
 

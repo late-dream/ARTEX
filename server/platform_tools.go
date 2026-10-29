@@ -95,10 +95,12 @@ func (s *Server) toolCreateSkill() actool.CoreTool {
 			if strings.TrimSpace(a.Description) == "" {
 				return actool.Errorf("description 必填"), nil
 			}
-			path := filepath.Join(s.skillDir, a.Name)
-			if _, err := os.Stat(path); err == nil {
+			// 名字是全局身份：分类目录里的同名 skill 也算已存在。
+			if _, exists := s.resolveSkillDir(a.Name); exists {
 				return actool.Errorf("skill 已存在: " + a.Name), nil
 			}
+			// 新建的 skill 落在根目录；归类由用户移动目录完成，分类不参与加载。
+			path := filepath.Join(s.skillDir, a.Name)
 			if err := os.MkdirAll(path, 0o755); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
@@ -134,8 +136,8 @@ func (s *Server) toolUpdateSkillFile() actool.CoreTool {
 			if !validSkillName(a.Name) {
 				return actool.Errorf("skill 名不合法"), nil
 			}
-			skillPath := filepath.Join(s.skillDir, a.Name)
-			if _, err := os.Stat(skillPath); os.IsNotExist(err) {
+			skillPath, ok := s.resolveSkillDir(a.Name)
+			if !ok {
 				return actool.Errorf("skill 不存在: " + a.Name), nil
 			}
 			rel := strings.TrimSpace(a.File)

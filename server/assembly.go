@@ -38,7 +38,9 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 			for _, n := range names {
 				nameSet[n] = true
 			}
-			if allReg, err := skill.LoadDir(skillDir); err == nil && allReg != nil {
+			// loadSkills（而非 norma 的 LoadDir）支持按功能分文件夹的多级布局，
+			// 且只把 SKILL.md 当 skill，不会把伴生 README.md/SCENARIOS.md 收进来。
+			if allReg, err := loadSkills(skillDir); err == nil && allReg != nil {
 				reg = skill.NewRegistry()
 				for _, s := range allReg.List() {
 					// match by directory name (Base of Dir), not by skill display Name

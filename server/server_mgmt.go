@@ -959,6 +959,7 @@ func (s *Server) pgMCPTools(w http.ResponseWriter, r *http.Request) {
 
 type skillFileNode struct {
 	Name          string   `json:"name"`
+	Category      string   `json:"category,omitempty"` // 相对技能根的分类路径，如 "渗透测试/漏洞挖掘"；根目录下为空
 	Description   string   `json:"description,omitempty"`
 	License       string   `json:"license,omitempty"`
 	Compatibility string   `json:"compatibility,omitempty"`
@@ -974,7 +975,9 @@ type skillFileNode struct {
 
 func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 	_ = os.MkdirAll(s.skillDir, 0o755)
-	allReg, _ := skill.LoadDir(s.skillDir)
+	// 递归扫描：skills/<名称>/SKILL.md 或 skills/<分类>/<名称>/SKILL.md 都列出；
+	// 纯分类目录（不含 SKILL.md）不会出现在技能列表里。
+	allReg, _ := loadSkills(s.skillDir)
 	metaByDir := map[string]skill.Skill{}
 	if allReg != nil {
 		for _, sk := range allReg.List() {
@@ -983,7 +986,7 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	entries, err := os.ReadDir(s.skillDir)
+	entries, err := walkSkillDirs(s.skillDir)
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -1002,11 +1005,8 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 	}
 	nodes := []skillFileNode{}
 	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		dirName := e.Name()
-		node := skillFileNode{Name: dirName, Agents: []string{}}
+		dirName := e.Name
+		node := skillFileNode{Name: dirName, Category: skillCategory(s.skillDir, e.Dir), Agents: []string{}}
 		if st, ok := statBySkill[dirName]; ok {
 			node.Calls, node.Tasks, node.Agents, node.LastUsed = st.Calls, st.Tasks, st.Agents, st.LastUsed
 		}
@@ -1016,7 +1016,7 @@ func (s *Server) fsListSkills(w http.ResponseWriter, r *http.Request) {
 			node.Compatibility = meta.Compatibility
 			node.MCPs = meta.MCPs
 		}
-		node.Files, _ = walkSkillFiles(filepath.Join(s.skillDir, dirName))
+		node.Files, _ = walkSkillFiles(e.Dir)
 		if node.Files == nil {
 			node.Files = []string{}
 		}
@@ -1093,11 +1093,13 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "description is required")
 		return
 	}
-	skillPath := filepath.Join(s.skillDir, body.Name)
-	if _, err := os.Stat(skillPath); err == nil {
+	// 名字是全局身份：分类目录里已有同名 skill 也算已存在。
+	if _, ok := s.resolveSkillDir(body.Name); ok {
 		writeErr(w, 409, "skill already exists")
 		return
 	}
+	// 新建的 skill 落在根目录；要归类就把目录移进分类文件夹，分类不参与加载/可见性。
+	skillPath := filepath.Join(s.skillDir, body.Name)
 	if err := os.MkdirAll(skillPath, 0o755); err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -1158,7 +1160,12 @@ func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	skillMD := filepath.Join(s.skillDir, name, "SKILL.md")
+	skillDir, ok := s.resolveSkillDir(name)
+	if !ok {
+		writeErr(w, 404, "skill not found")
+		return
+	}
+	skillMD := filepath.Join(skillDir, "SKILL.md")
 	raw, err := os.ReadFile(skillMD)
 	if err != nil {
 		writeErr(w, 404, "skill not found")
@@ -1355,9 +1362,11 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 同名 skill 可能已经在某个分类目录里；覆盖时删掉旧位置再装到根目录。
 	skillPath := filepath.Join(s.skillDir, name)
 	overwrite := r.URL.Query().Get("overwrite") == "true"
-	if _, err := os.Stat(skillPath); err == nil && !overwrite {
+	existingDir, found := s.resolveSkillDir(name)
+	if found && !overwrite {
 		writeErr(w, 409, "skill 已存在："+name+"（如需覆盖请确认后重试）")
 		return
 	}
@@ -1431,8 +1440,15 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 覆盖：先删旧位置（可能在某个分类目录里，也可能是没有 SKILL.md 的残留目录），
+	// 再装到根目录；分类目录空了顺手清掉。
 	if overwrite {
-		_ = os.RemoveAll(skillPath)
+		if found {
+			_ = os.RemoveAll(existingDir)
+			pruneEmptySkillParents(s.skillDir, existingDir)
+		} else {
+			_ = os.RemoveAll(skillPath)
+		}
 	}
 	if err := os.Rename(tmp, skillPath); err != nil {
 		writeErr(w, 500, "安装失败："+err.Error())
@@ -1462,14 +1478,23 @@ func (s *Server) fsDeleteSkill(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid skill name")
 		return
 	}
+	// 先确认 skill 真实存在，再动可见性表：否则一次误删请求会把一个不存在名字的
+	// 绑定清掉（DELETE 的幂等交给调用方重试即可）。
+	dir, ok := s.resolveSkillDir(name)
+	if !ok {
+		writeErr(w, 404, "skill not found")
+		return
+	}
 	if err := pg.DeleteSkillVisibility(name); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	if err := os.RemoveAll(filepath.Join(s.skillDir, name)); err != nil {
+	if err := os.RemoveAll(dir); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
+	// 分类目录被删空后顺手清理，避免 skills/ 里积一堆空壳。
+	pruneEmptySkillParents(s.skillDir, dir)
 	writeJSON(w, 200, map[string]any{"deleted": name})
 }
 
@@ -1570,8 +1595,8 @@ func (s *Server) fsListFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid skill name")
 		return
 	}
-	dirPath := filepath.Join(s.skillDir, name)
-	if _, err := os.Stat(dirPath); os.IsNotExist(err) {
+	dirPath, ok := s.resolveSkillDir(name)
+	if !ok {
 		writeErr(w, 404, "skill not found")
 		return
 	}
@@ -1597,7 +1622,12 @@ func (s *Server) fsReadFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errMsg)
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(s.skillDir, name, file))
+	dirPath, ok := s.resolveSkillDir(name)
+	if !ok {
+		writeErr(w, 404, "file not found")
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(dirPath, file))
 	if os.IsNotExist(err) {
 		writeErr(w, 404, "file not found")
 		return
@@ -1627,8 +1657,8 @@ func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	skillPath := filepath.Join(s.skillDir, name)
-	if _, err := os.Stat(skillPath); os.IsNotExist(err) {
+	skillPath, ok := s.resolveSkillDir(name)
+	if !ok {
 		writeErr(w, 404, "skill not found")
 		return
 	}
@@ -1663,8 +1693,8 @@ func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errMsg)
 		return
 	}
-	skillPath := filepath.Join(s.skillDir, name)
-	if _, err := os.Stat(skillPath); os.IsNotExist(err) {
+	skillPath, ok := s.resolveSkillDir(name)
+	if !ok {
 		writeErr(w, 404, "skill not found")
 		return
 	}
@@ -1686,7 +1716,12 @@ func (s *Server) fsDeletePath(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, errMsg)
 		return
 	}
-	fullPath := filepath.Join(s.skillDir, name, file)
+	skillPath, ok := s.resolveSkillDir(name)
+	if !ok {
+		writeErr(w, 404, "not found")
+		return
+	}
+	fullPath := filepath.Join(skillPath, file)
 	if _, err := os.Stat(fullPath); os.IsNotExist(err) {
 		writeErr(w, 404, "not found")
 		return
