@@ -11,7 +11,8 @@
 #
 # 边界：
 #   - artex 只监听宿主机回环 127.0.0.1:8787（前端+API）与 127.0.0.1:8788（流量录制代理）
-#   - target（Juice Shop）只在 labnet 内部可达，默认不映射宿主机端口
+#   - vulnlab（Juice Shop）只在 labnet 内部可达，默认不映射宿主机端口
+#     服务名即容器主机名：策略示例里的 domain "vulnlab" 依赖它
 #   - labnet 是普通 bridge，不设 internal: true —— artex 需要访问外网 LLM；
 #     egress 收口方案留到第 4 周
 
@@ -69,7 +70,7 @@ services:
       - labnet
     restart: unless-stopped
 
-  target:
+  vulnlab:
     # 靶场：OWASP Juice Shop。
     # 固定 digest，避免 latest 漂移导致「昨天能跑、今天跑不起来」：
     #   tag latest 拉取于 2026-10-27，digest 为下面这一串（来源 docker inspect RepoDigests）。
