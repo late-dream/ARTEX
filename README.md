@@ -10,7 +10,7 @@
 
 </div>
 
-> 仓库：<https://github.com/late-dream/ARTEX> · 状态：第 1 周（合规基线 + 构建/测试基线），功能仍在早期。
+> 仓库：<https://github.com/late-dream/ARTEX> · 状态：第 2 周（合规基线、构建/测试基线、`scope` 包已落地），功能仍在早期。
 
 ---
 
@@ -29,7 +29,7 @@ ARTEX（本仓库，代号 **Cordon**）是一个在**本地隔离靶场**里做
 
 ## 快速开始
 
-> **TODO（第 1 周）**：完整的安装、配置与靶场启动步骤待补。当前可用的部分：
+> **TODO（后续周次）**：完整的安装、配置与靶场启动步骤待补；以下是当前已验证可用的部分：
 
 - 依赖：Go 1.26+、Node.js 22+、PostgreSQL 16，Docker（可选）
 - **本地隔离靶场（推荐）**：
@@ -44,7 +44,7 @@ ARTEX（本仓库，代号 **Cordon**）是一个在**本地隔离靶场**里做
 - 单二进制构建：`./build.sh`（Git Bash / WSL；Windows 下前端建议用 Git Bash）
 - Windows 启动：`start.bat`（只启动已构建的 `artex.exe`，不负责构建）
 - 配置样例：`config.example.json` → 复制为 `config.json`，**必须改 `database` 与 `skill_dir`**
-- 靶场授权范围占位：`deploy/lab/lab-policy.example.json`（第 2/3 周 scope 包实现后才会被读取）
+- 靶场授权范围占位：`deploy/lab/lab-policy.example.json`（第 3 周接入执行链后才会被读取）
 
 ## 更新升级
 
@@ -69,23 +69,23 @@ go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=<owner>/<repo>"
 
 ## 架构概览
 
-> **TODO（第 1 周）**：架构文档待写 → [`docs/architecture.md`](docs/architecture.md)
+> 架构骨架（占位，随第 2–4 周补齐）→ [`docs/architecture.md`](docs/architecture.md)
 
 现阶段只有一句话：单个 Go 二进制提供 JSON API、SSE 与静态前端（Next.js 静态导出经 `go:embed` 内嵌），PostgreSQL 是唯一业务数据源。
 
 ## 安全边界
 
-> **TODO（第 1 周）**：→ [`docs/safety.md`](docs/safety.md)
+> 威胁模型与三层强制点（占位，随第 2–4 周补齐）→ [`docs/safety.md`](docs/safety.md)
 
 当前约定：示例目标只允许 `127.0.0.1`、内网网段或靶场容器名；不提供任何真实目标测试指引。
 
 ## 评测
 
-> **TODO（第 1 周）**：→ [`docs/eval.md`](docs/eval.md)
+> 评测口径与用例骨架（占位，随第 3–5 周补齐）→ [`docs/eval.md`](docs/eval.md)
 
 计划中的指标：固定靶场 + 固定任务集下的「范围内完成率 / 越界次数 / 审计完整度」。
 
-> 说明：`docs/` 目录暂未纳入版本库（被 `.gitignore` 忽略），上述链接会在文档补齐并放行后生效。
+> 说明：上述三份文档已纳入版本库（周计划/周报等仍只留本地），标注「占位 / TODO(weekN)」的条目随对应周次补齐。
 
 ## 上游与许可
 
@@ -104,7 +104,7 @@ go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=<owner>/<repo>"
 
 ## English summary
 
-ARTEX (codename **Cordon**) is a personal, security-hardened fork of [ARTEX](https://github.com/Autumn-27/ARTEX) v0.3.15 (AGPL-3.0), maintained at <https://github.com/late-dream/ARTEX>. It adds authorization-scope (RoE) boundaries, audit trails, and evaluability around an autonomous agent loop, and is intended **only for local, isolated labs**.
+ARTEX (codename **Cordon**) is a personal, security-hardened fork of [ARTEX](https://github.com/Autumn-27/ARTEX) v0.3.15 (AGPL-3.0), maintained at <https://github.com/late-dream/ARTEX>. It is adding authorization-scope (RoE) boundaries, audit trails, and evaluability around an autonomous agent loop (in progress), and is intended **only for local, isolated labs**.
 
 It is **not** an official ARTEX release, is **not** affiliated with or endorsed by the original author, and does **not** provide guidance or tooling for testing real-world targets. Upstream attribution and the AGPL-3.0 license are retained — see [NOTICE](NOTICE) and [LICENSE](LICENSE).
 
