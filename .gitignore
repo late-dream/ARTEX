@@ -24,11 +24,13 @@ web/next-env.d.ts
 *.swp
 *.swo
 
-# docs：整目录默认忽略，只放行 README 链接的三份骨架文档（周计划/周报/设计稿仍只留本地）
+# docs：整目录默认忽略，只放行面向使用者的文档（周计划/周报等计划类文档仍只留本地）
 /docs/*
 !/docs/architecture.md
 !/docs/safety.md
 !/docs/eval.md
+!/docs/upstream.md
+!/docs/scope-design.md
 
 # os
 .DS_Store

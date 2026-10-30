@@ -109,7 +109,7 @@ docker rm -f artex-pg-test   # 用完清理
 
 1. 生成物不要手改：`server/webui/dist`、`web/out`、`web/src/lib/preferences/theme.ts` 的 `generated:themePresets` 块、`web/src/components/ui`（shadcn vendored，Biome 已排除）。theme 块由 `npm run generate:presets` 生成，`web/.husky/pre-commit` 会重生成并 `git add`。
 2. `db/schema.sql` 每次启动重跑：新增 DDL 必须幂等（`IF NOT EXISTS` / `OR REPLACE`），否则所有实例启动失败。
-3. `docs/` 被 `.gitignore` 忽略，只有 `docs/漏洞流量证据.md` 被跟踪；代码注释里的 `docs/§x`、`docs/*设计.md` 大多不在仓库里——别去找，也别改这些引用。
+3. `docs/` 大部分仍被 `.gitignore` 忽略，只放行面向使用者的文档（`architecture.md` / `safety.md` / `eval.md` / `upstream.md` / `scope-design.md`）并跟踪 `docs/漏洞流量证据.md`；周计划/周报/设计稿只留本地。代码注释里的 `docs/§x` 多半不在仓库里——别去找，也别改这些引用。
 4. 版本号来自 `-ldflags -X main.version`（`build.sh` 用 `git describe` 并去掉 `v` 前缀）；`web/package.json` 的版本与产品版本无关。
 5. `jwt.key` 在可执行文件旁（不是 `data/`）；`data/` 是运行态（流量 SQLite、CA 私钥、上传、transcript）。两者都被 `.gitignore` 忽略：永不提交、不要删除。
 6. 前端是 `output: "export"` 静态导出，没有 Node 运行时：不要引入 server actions、依赖请求的 Route Handler、`next/image` 优化等动态特性；要后端能力就调 `/api`。
