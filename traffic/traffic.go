@@ -31,6 +31,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/scope"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -170,6 +171,18 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
+	// scope is the process-wide RoE runtime. Atomic so a late SetScope cannot
+	// race the proxy's addon goroutines if it ever becomes hot-swappable; today
+	// the manager injects it once after Open, before Start. Policy hot-update
+	// stays inside scope.Runtime, so the pointer itself normally never changes.
+	scope atomic.Pointer[scope.Runtime]
+	// scopeResolver resolves hostnames for proxy-side scope judgments. nil means
+	// the system resolver; tests inject a fake so they never touch real DNS.
+	scopeResolver scopeResolverFunc
+	// scopeDNSCache caches scope lookups (success 30s / failure 5s) so the addon
+	// path does not re-resolve the same host on every request.
+	scopeDNSCacheMu sync.Mutex
+	scopeDNSCache   map[string]scopeDNSCacheEntry
 }
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
@@ -222,14 +235,38 @@ func Open(dir, addr string) (*Traffic, error) {
 	// Fail-open: MITM every host by default, EXCEPT ones a prior request proved we
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
 	// transparently so the request still reaches the target instead of being killed.
-	p.SetShouldInterceptRule(func(req *http.Request) bool {
-		_, tunnel := t.pass.Load(hostOnly(req.Host))
-		return !tunnel
-	})
+	// Scope denial now takes precedence: a denied CONNECT is always MITM'd so the
+	// plaintext request can be answered with a 403 by sink.Requestheaders.
+	p.SetShouldInterceptRule(t.shouldIntercept)
+	// Lazy MITM cert: the sink addon's ClientConnected disables the library's
+	// upstream-certificate lookup, which otherwise dials the upstream and completes
+	// a TLS handshake BEFORE any addon can judge the inner request. With lazy certs
+	// a scope-denied CONNECT is answered 403 by Requestheaders without touching the
+	// unauthorized target (TCP + SNI); allowed requests still connect upstream when
+	// they are actually forwarded. (M4)
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
 	return t, nil
 }
+
+// SetScope injects the process-wide RoE runtime used by the recording path.
+// nil is valid and means "not attached" (tests, capture disabled).
+//
+// The pointer is stored atomically, so wiring it after Open (even after Start,
+// should that ever be needed) cannot race the proxy's addon goroutines. The
+// runtime object is shared and internally atomic — policy hot-update never needs
+// a second SetScope.
+//
+// The proxy judgment (traffic/scope.go) reads via Scope(); the only
+// allowed short-circuits are "Scope() == nil" (not attached → no judgment) and
+// "Scope().Recorder() == nil" (not attached → no audit write); the judgment
+// itself must run either way. Never skip on "mode == off" — off still rejects
+// cloud-metadata and invalid targets (docs/scope-design.md §2/§4).
+func (t *Traffic) SetScope(rt *scope.Runtime) { t.scope.Store(rt) }
+
+// Scope returns the injected runtime, or nil when none is attached. This is the
+// only allowed read path for the field.
+func (t *Traffic) Scope() *scope.Runtime { return t.scope.Load() }
 
 // initIndex applies the schema on a single pinned connection. Pinning is what
 // makes auto_vacuum reliable: it can only be set while the database still holds
