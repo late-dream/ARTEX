@@ -64,6 +64,14 @@ func WithTaskContext(ctx context.Context, taskID, agentName string, emit func(db
 	return ctx
 }
 
+// TaskInfoFromContext returns the task id and agent name injected by
+// WithTaskContext, or empty strings when absent. Exported so other layers (e.g.
+// guard's scope audit) can tag records with the same identity instead of copying
+// the context key.
+func TaskInfoFromContext(ctx context.Context) (taskID, agentName string) {
+	return taskInfoFromCtx(ctx)
+}
+
 func taskInfoFromCtx(ctx context.Context) (taskID, agentName string) {
 	if v, ok := ctx.Value(taskInfoCtxKey).(taskCtxInfo); ok {
 		return v.taskID, v.agentName

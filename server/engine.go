@@ -877,7 +877,9 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		triggers := t.drainTriggers()
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		e.BeginLLMCall(t.ID)
-		met, reason, err := planner.Plan(ectx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
+		// planner 的工具调用也带任务身份，scope 审计里的 task_id/agent 才不会恒为空。
+		plannerCtx := intercept.WithTaskContext(ectx, t.ID, "planner", nil)
+		met, reason, err := planner.Plan(plannerCtx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, emit)
 		e.EndLLMCall(t.ID)
 		switch {
 		case err != nil && ectx.Err() == nil:

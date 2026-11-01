@@ -572,6 +572,9 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetConstraintInject(s.constraintInjectWorker) // 操作约束注入 worker(可配置,默认开)
 	pl := agent.NewPlanner(plannerRuntime, "task-router", s.m.dir, tx, plannerRuntime.CompactionWindow(), s.agentMaxTurns("planner"))
+	if t.Guard != nil { // PG 任务一定有 Guard；裸 &Task{} 测试可能没有
+		pl.SetGuard(t.Guard) // planner 的工具调用也过 Guard（scope/拦截规则），与 worker 对齐
+	}
 	pl.SetFindingRecorder(s.evidenceStore())
 	pl.SetCompactionWindowResolver(plannerRuntime.CompactionWindow)
 	pl.SetNonStreaming(plannerRuntime.nonStreaming)
@@ -587,6 +590,9 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	// 同模型,随任务 LLM 链解析),压缩用 Complete 一次性生成 body。
 	pl.SetCompactor(agent.NewCompactor(plannerRuntime, "task-router"))
 	main := agent.NewMainAgent(mainRuntime, "task-router", s.m.dir, tx, mainRuntime.CompactionWindow(), s.agentMaxTurns("mainagent"))
+	if t.Guard != nil { // 同上：测试里的裸 &Task{} 没有 Guard
+		main.SetGuard(t.Guard)
+	}
 	main.SetFindingRecorder(s.evidenceStore())
 	main.SetCompactionWindowResolver(mainRuntime.CompactionWindow)
 	main.SetNonStreaming(mainRuntime.nonStreaming)
@@ -599,6 +605,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,
 		mainRuntime: mainRuntime, pl: pl, wk: wk, main: main,
 	}
+	// 缓存按整包失效（见 resetTaskAgentCache 的 `s.taskAgents = map[...]{}`），
+	// 重建时会重新执行上面的 SetGuard，不存在“缓存旧 bundle 丢 Guard”的窗口。
 	s.taskAgents[t.ID] = bundle
 	return bundle
 }
