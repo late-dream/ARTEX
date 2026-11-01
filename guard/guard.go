@@ -1,10 +1,12 @@
 // Package guard implements the safety boundary layer (docs §11): an audit log,
 // user-configured intercept-rule evaluation, and Observer/G5 failure attribution.
 // Every tool call passes through the PreToolUse hook before executing.
-// (The RoE authorization-scope mechanism was removed; a replacement may be added
-// later.) Destructive/exfil gating is no longer hard-coded here — it lives in the
-// DB intercept rules (seeded as ordinary [内置] rules, so users can disable or
-// delete them), evaluated via applyIntercept.
+// (The authorization-scope Runtime is injected here via SetScope and IS judged in
+// PreToolUse: guard_scope.go extracts the call's targets and asks scope.Runtime
+// for a decision before the intercept rules run.) Destructive/exfil gating
+// is no longer hard-coded here — it lives in the DB intercept rules (seeded as
+// ordinary [内置] rules, so users can disable or delete them), evaluated via
+// applyIntercept.
 package guard
 
 import (
@@ -12,9 +14,11 @@ import (
 	"encoding/json"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/scope"
 	"github.com/Autumn-27/norma/hook"
 )
 
@@ -34,6 +38,13 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+	// scope carries the process-wide RoE runtime. It is atomic so a late
+	// SetScope (e.g. wiring a guard after it was already attached to a session)
+	// cannot race with hook goroutines reading the pointer. preToolUse judges
+	// through checkScopeTarget (guard_scope.go); policy hot-update itself stays
+	// inside scope.Runtime (SetPolicy swaps its own atomic pointer), so replacing
+	// this pointer is normally unnecessary.
+	scope atomic.Pointer[scope.Runtime]
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
@@ -54,6 +65,26 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 // Hooks returns the hook registry to attach to an agent session.
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
+// SetScope injects the process-wide RoE runtime into this guard. nil is a valid
+// value meaning "no runtime attached" (unit tests and minimal managers), so the
+// method is nil-safe by design.
+//
+// The pointer is stored atomically: a guard can be re-wired after it is already
+// serving a session without racing hook goroutines. The runtime object itself is
+// shared and internally atomic — policy hot-update never needs a second SetScope.
+//
+// preToolUse reads it via Scope(); the only allowed short-circuits are
+// "Scope() == nil" (not attached → no judgment) and "Scope().Recorder() == nil"
+// (not attached → no audit write). Never skip on "mode == off": off still rejects
+// cloud-metadata and invalid targets (docs/scope-design.md §2/§4), so skipping
+// would disable that guard.
+func (g *Guard) SetScope(rt *scope.Runtime) { g.scope.Store(rt) }
+
+// Scope returns the injected runtime, or nil when none is attached. This is the
+// only allowed read path for the field; future judgment code must use it instead
+// of touching the atomic directly.
+func (g *Guard) Scope() *scope.Runtime { return g.scope.Load() }
+
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
 	// tools (shell_open's command, shell_send's text). Destructive/exfil gating is no
@@ -73,6 +104,13 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 		}
 		_ = json.Unmarshal(ev.Input, &in)
 		cmd = in.Text
+	}
+	// RoE scope judgment runs BEFORE the allow audit line: otherwise the audit
+	// would read "allow … block" for the same call, which is self-contradictory.
+	// It only reads the same tool input the intercept rules see; no target means
+	// no judgment and behavior is unchanged.
+	if decision, target := g.checkScopeTarget(ctx, ev.ToolName, ev.Input); decision != nil {
+		return g.block(ev.ToolName, systemBlockMessage(scopeBlockMessage(decision, target)), cmd)
 	}
 	g.record(ev.ToolName, "allow", "", cmd)
 	return g.applyIntercept(ctx, ev)
