@@ -81,6 +81,13 @@ docker rm -f artex-pg-test   # 用完清理
 ```
 注意：`go test` 的 CWD 是各包目录，仓库根的 `config.json` 不会被读到，连库统一用 `ARTEX_PG_DSN`。
 
+授权范围（scope）运行时配置（进程级；相对路径按数据目录解析；策略正文永不进日志，加载失败只记脱敏后的错误）：
+- `ARTEX_SCOPE_POLICY`（默认 `<data>/scope-policy.json`）；文件存在时文件里的 `mode` 优先于 env
+- `ARTEX_SCOPE_AUDIT`（默认 `<data>/scope-audit.jsonl`）
+- `ARTEX_SCOPE_MODE`（默认 `off`；只在策略文件不存在时决定空策略的模式）
+- `ARTEX_SCOPE_AUDIT_MAX_BYTES`（默认 64 MiB；到上限轮转为 `<path>.1` 单份备份，写 `0` 关闭轮转）
+策略加载失败按 `off` 运行、不阻止启动。`NewManager` 会常开审计文件句柄——见「陷阱」13。
+
 ## 代码约定
 
 - 错误：`fmt.Errorf("...: %w", err)` 包装；需要映射 HTTP 状态时用导出的 sentinel error；用户可见文案用中文。
@@ -119,6 +126,7 @@ docker rm -f artex-pg-test   # 用完清理
 10. 启动没有默认 DSN：用 `ARTEX_PG_DSN` 或 `config.json`。复制 `config.example.json` 后必须改 `database`（示例端口 5433、密码为空）和 `skill_dir`（示例是 `/opt/artex/skills`），照抄会启动失败或写错路径。
 11. 内置工具/提示词的 seed 是 first-insert-only（`db/tools.go` 的 `SeedTool`、`db/config.go` 的 `SeedPromptIfEmpty`）：改代码默认值不会更新已有库，要写一次性迁移（改默认描述/schema 用 `RefreshToolDefaults`，改默认绑定用 `RemoveAgentFromTool`；`UpsertToolForce` 是重置、会覆盖用户编辑；提示词侧参考 `server/orchestration.go` 带 settings flag 的 reseed 逻辑），或接受只对新库生效。
 12. `dev.sh`/README 写的前端 `:5173` 并没有真正设置：`web/package.json` 的 `dev` 只有 `next dev`，未设 `PORT`，实际默认 3000；以启动输出为准，要固定端口用 `PORT=5173 npm run dev`。
+13. `NewManager` 会在数据目录常开 `scope-audit.jsonl` 句柄（审计 sink）。Windows 不允许 unlink 打开中的文件：任何「建了 Manager 不 Close」的测试/工具都会让 `t.TempDir()` 的 RemoveAll 报 `The process cannot access the file ...`。测试里用 `t.Cleanup(func() { _ = m.Close() })`，并且要注册在 `t.TempDir()` 之后（LIFO 才能先关句柄再删目录）。
 
 ## 安全与合规（硬边界）
 

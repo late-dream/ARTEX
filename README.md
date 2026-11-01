@@ -10,7 +10,7 @@
 
 </div>
 
-> 仓库：<https://github.com/late-dream/ARTEX> · 状态：第 2 周（合规基线、构建/测试基线、`scope` 包已落地），功能仍在早期。
+> 仓库：<https://github.com/late-dream/ARTEX> · 状态：第 3 周（`scope` 三层接入：工具层 / 记录代理网络层 / HTTP 直连拨号层 + 授权范围 API 与热更新），功能仍在早期。
 
 ---
 
@@ -44,7 +44,7 @@ ARTEX（本仓库，代号 **Cordon**）是一个在**本地隔离靶场**里做
 - 单二进制构建：`./build.sh`（Git Bash / WSL；Windows 下前端建议用 Git Bash）
 - Windows 启动：`start.bat`（只启动已构建的 `artex.exe`，不负责构建）
 - 配置样例：`config.example.json` → 复制为 `config.json`，**必须改 `database` 与 `skill_dir`**
-- 靶场授权范围占位：`deploy/lab/lab-policy.example.json`（第 3 周接入执行链后才会被读取）
+- 示例授权策略：`deploy/lab/lab-policy.example.json`（**示例文件，运行时不读取**；把内容复制为 `<data>/scope-policy.json`，或通过 `PUT /api/scope` 热更新）
 
 ## 更新升级
 
@@ -78,6 +78,27 @@ go build -ldflags "-X github.com/Autumn-27/artex/selfupdate.Repo=<owner>/<repo>"
 > 威胁模型与三层强制点（占位，随第 2–4 周补齐）→ [`docs/safety.md`](docs/safety.md)
 
 当前约定：示例目标只允许 `127.0.0.1`、内网网段或靶场容器名；不提供任何真实目标测试指引。
+
+### 授权范围（scope）配置
+
+scope 把「这次操作是否落在授权范围内」收敛成可解释的决策，语义见 [`docs/scope-design.md`](docs/scope-design.md)。本分支已完成**三层接线**（默认 `off`；`off` 下除云元数据/非法目标外不改变现有行为）：
+
+- **工具层（guard 的 PreToolUse；可见性 + 早期拦截）**：Bash / shell_open / shell_send 命令里的 http(s) URL、IP 字面量与常见联网命令的主机写法（`ssh host`、`nc host port`、`nmap -p 80 host` 等），以及 WebFetch 的 `url`，都会在工具执行前判定并写 scope 审计。
+- **网络层（强制边界）**：记录型 MITM 代理在请求头阶段按真实 URL 判定，越界合成 403（正文非空、不转发），对 scope 判 deny 的 CONNECT 强制 MITM；自定义 HTTP 工具在直连路径做预检，并在拨号层只连**预检解析并判定过的 IP**（不再二次解析）。走显式代理 / 记录代理时由代理层强制；进程环境 `HTTP(S)_PROXY` 路径只有预检（连接的是代理，拨号层无法按目标 IP 判定）。
+- **授权范围 API 与热更新**：`GET/PUT /api/scope`、`GET /api/scope/audit`、`POST /api/scope/check`；策略原子写文件 + 共享 `scope.Runtime` 原子换指针，不遍历任务、不写数据库。端点与 curl 示例见 [`docs/scope-design.md` §9](docs/scope-design.md)。
+
+工具层只看得见命令行字符串（脚本内联网、编码执行、MCP 内部请求等没有工具层判定），真正能卡住的是代理层与拨号层——**三层强度不等价**，完整清单见 [`docs/safety.md` §3.1「已知未覆盖路径」](docs/safety.md)。
+
+以下变量在启动时读取，进程级生效，相对路径按数据目录解析：
+
+| 环境变量 | 默认 | 说明 |
+| --- | --- | --- |
+| `ARTEX_SCOPE_POLICY` | `<data>/scope-policy.json` | 策略 JSON。文件不存在时按 `ARTEX_SCOPE_MODE` 构造空策略；读取/解析失败按 `off` 运行并记录脱敏后的错误，不阻止启动 |
+| `ARTEX_SCOPE_MODE` | `off` | 空策略的模式（`off` / `lab` / `authorized`）；策略文件存在时以文件里的 `mode` 为准 |
+| `ARTEX_SCOPE_AUDIT` | `<data>/scope-audit.jsonl` | 审计 JSONL。写到 `ARTEX_SCOPE_AUDIT_MAX_BYTES` 时轮转为 `<path>.1`（单份备份），路径不可写时降级为仅内存 |
+| `ARTEX_SCOPE_AUDIT_MAX_BYTES` | `67108864`（64 MiB） | 单个审计文件的大小上限；`0` 关闭轮转（文件会持续增长） |
+
+策略正文（可能含客户域名）不会写进日志；审计文件只给属主读写（0600）。
 
 ## 评测
 
