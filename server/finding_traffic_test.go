@@ -31,6 +31,9 @@ func trafficEvidenceServer(t *testing.T) (*Server, *db.RecordedFinding, func(str
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Production wires the scope runtime inside NewManager; this fixture opens a
+	// second Traffic instance, so mirror that wiring to keep the test setup honest.
+	m.traffic.SetScope(m.Scope())
 	task, err := m.CreateTask("traffic evidence API", "local evidence", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)

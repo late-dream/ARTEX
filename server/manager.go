@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/scope"
 	"github.com/Autumn-27/artex/traffic"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -222,6 +224,13 @@ type Manager struct {
 	traffic     *traffic.Traffic       // process-wide recording proxy (may be nil)
 	enrich      *enrich.Engine         // engine-side asset auto-completion (DNS/HTTP)
 	interceptor *intercept.Interceptor // user-configured tool-call interception rules
+	// scope is the process-wide RoE runtime (policy + audit sink). One instance
+	// shared by every task/agent/proxy: policy hot-update swaps a pointer inside
+	// the runtime, so it must NOT be pushed into tasks by iterating m.tasks —
+	// task creation and iteration are unsynchronized and a snapshot push would
+	// permanently strand tasks created during the walk.
+	scope     *scope.Runtime
+	scopePath string // policy file in effect (env override or data-dir default)
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
@@ -285,6 +294,20 @@ const (
 	// defaultConcurrencyLimit is the simultaneous-running-task cap when the feature
 	// is enabled but no explicit limit was saved.
 	defaultConcurrencyLimit = 5
+	// Scope runtime env vars + defaults. The policy/audit files live under the
+	// data dir so a single-binary install needs no extra config; the env values
+	// are bootstrap overrides (see initScope).
+	envScopePolicy = "ARTEX_SCOPE_POLICY"
+	envScopeAudit  = "ARTEX_SCOPE_AUDIT"
+	envScopeMode   = "ARTEX_SCOPE_MODE"
+	// envScopeAuditMaxBytes caps one audit file before it is rotated to <path>.1.
+	envScopeAuditMaxBytes = "ARTEX_SCOPE_AUDIT_MAX_BYTES"
+	// defaultScopeAuditMaxBytes is 64 MiB. With one .1 backup this bounds audit
+	// disk usage at ~128 MiB; operators needing longer retention should collect
+	// the files periodically instead of disabling the cap.
+	defaultScopeAuditMaxBytes int64 = 64 << 20
+	// scopeRecorderCapacity is the in-memory audit ring size (docs §7: 2000).
+	scopeRecorderCapacity = 2000
 )
 
 // ConcurrencyLimit returns whether the simultaneous-running-task cap is enabled and
@@ -374,6 +397,10 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		log.Printf("[llmusage] create table: %v", err)
 	}
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg)}
+	// Scope runtime is loaded before the traffic proxy so the proxy can be wired
+	// in its Open success branch (the only place it is constructed). Loading it
+	// here never fails startup: a broken policy degrades to off with a log line.
+	m.initScope()
 	if proxyAddr != "" {
 		tr, err := traffic.Open(filepath.Join(dir, "traffic"), proxyAddr)
 		if err != nil {
@@ -394,11 +421,16 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			if err != nil {
 				_ = tr.Close()
 				_ = pg.Close()
+				m.closeScope()
 				return nil, fmt.Errorf("recover traffic delete staging: %w", err)
 			}
 		}
 		if tr != nil {
 			m.traffic = tr
+			// Wire the shared runtime before the proxy goroutine starts: the field
+			// is a plain pointer, so it must be visible to the addon goroutines
+			// through this happens-before edge.
+			tr.SetScope(m.scope)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -407,8 +439,9 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			}()
 		}
 	}
-	// Asset auto-completion engine (§5): HTTP probes routed through the recording
-	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
+	// Asset auto-completion engine (§5): scope-off HTTP probes keep the dynamic
+	// egress proxy from m.ProxyAddr (the traffic-capture toggle applies live);
+	// scope-on probes are pinned to the recording proxy injected below.
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
 	// LLM 录制开关（默认关）。录制器每次调用时读取此标志。
 	m.llmRecOn = pg.GetBool(settingLLMRecord, false)
@@ -440,10 +473,235 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
+	// HTTP 探活同样受 scope 约束：preflight 拒绝时跳过；scope 有效但记录代理不可用
+	// 时 fail-closed 跳过直连探测（见 enrich/probe），避免成为绕过网络边界的缺口。
+	m.enrich.SetScope(m.scope)
+	// scope 非 off 的探活只能走记录型代理——网络层唯一强制执行 scope 的边界。不能复用
+	// m.ProxyAddr()：capture 关闭时它会退回全局 egress 代理（未接 scope），探活就从那里
+	// 绕过 scope 边界；因此单独注入一个"仅 capture 开启时返回记录代理"的访问器，而
+	// ProxyAddr 的语义保持不变（capture off 时仍是给 agent 用的全局代理）。
+	m.enrich.SetScopeProxy(func() string {
+		if m.traffic != nil && m.TrafficEnabled() {
+			return m.traffic.ProxyAddr()
+		}
+		return ""
+	})
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
 	return m, nil
+}
+
+// initScope builds the process-wide scope.Runtime: the policy snapshot plus the
+// audit sink. It never fails startup — the platform must keep running when a
+// policy typo or an unwritable audit dir appears, and "off" is the baseline
+// behavior anyway (docs/scope-design.md §2: nil policy == off, while metadata
+// and invalid targets are still denied once the judgment is wired).
+func (m *Manager) initScope() {
+	m.scopePath = scopeEnvPath(envScopePolicy, m.dir, "scope-policy.json")
+
+	policy, policyErr := scope.LoadPolicy(m.scopePath)
+	switch {
+	case policyErr == nil:
+		// Loaded; the file's own mode wins over ARTEX_SCOPE_MODE.
+	case errors.Is(policyErr, os.ErrNotExist):
+		policy = emptyScopePolicy(os.Getenv(envScopeMode))
+		log.Printf("[scope] 未找到策略文件 %s，按 mode=%s 运行（可用 %s 指定默认模式）", m.scopePath, policy.Mode, envScopeMode)
+	default:
+		// Only path + redacted error, never the policy body: it may contain
+		// customer domains/CIDRs, and this log line goes to the UI/SSE log view.
+		log.Printf("[scope] 策略加载失败，按 off 运行: %s", redactScopeError(policyErr))
+		policy = nil // NewRuntime(nil) falls back to off
+	}
+
+	auditPath := scopeEnvPath(envScopeAudit, m.dir, "scope-audit.jsonl")
+	auditMaxBytes := scopeAuditMaxBytes()
+	rec, auditErr := scope.NewRotatingRecorder(auditPath, scopeRecorderCapacity, auditMaxBytes)
+	if auditErr != nil {
+		// Audit is best-effort by design (docs §7): losing the file must not stop
+		// task execution, but it must be visible in the log.
+		log.Printf("[scope] 审计文件 %s 不可用，仅保留内存记录: %v", auditPath, auditErr)
+		rec, _ = scope.NewRecorder("", scopeRecorderCapacity)
+	}
+	m.scope = scope.NewRuntime(policy, rec)
+
+	if policyErr == nil {
+		log.Printf("[scope] 策略已加载: %s（mode=%s digest=%s）", m.scopePath, m.scope.Policy().Mode, m.scope.Digest())
+	}
+	if auditErr == nil && strings.TrimSpace(auditPath) != "" {
+		if auditMaxBytes > 0 {
+			log.Printf("[scope] 审计写入 %s（单文件上限 %d 字节，超出轮转为 .1）", auditPath, auditMaxBytes)
+		} else {
+			log.Printf("[scope] 审计写入 %s（未启用轮转，文件会持续增长）", auditPath)
+		}
+	}
+}
+
+// closeScope flushes the audit sink. Nil-safe and idempotent: unit tests build
+// Managers as struct literals (no runtime), and Recorder.Close is repeatable.
+func (m *Manager) closeScope() {
+	if m.scope == nil {
+		return
+	}
+	if rec := m.scope.Recorder(); rec != nil {
+		if err := rec.Close(); err != nil {
+			log.Printf("[scope] 关闭审计文件失败: %v", err)
+		}
+	}
+}
+
+// Scope returns the process-wide RoE runtime. Non-nil for Managers created by
+// NewManager; struct-literal Managers in unit tests may return nil, so callers
+// must pass it to the nil-safe guard/traffic SetScope.
+func (m *Manager) Scope() *scope.Runtime { return m.scope }
+
+// ScopePath returns the policy file path in effect (env override or the data-dir
+// default), for the GET /api/scope response and startup logs.
+func (m *Manager) ScopePath() string { return m.scopePath }
+
+// SetScopePolicy validates + persists a policy, then hot-swaps the runtime.
+//
+// Write-then-swap order matters: if persisting fails, the in-memory policy stays
+// on the previous version, so the file and the running process never disagree.
+// The digest is readable via Scope().Digest(); it is also logged so an operator
+// can confirm which version the process picked up. The policy body is never
+// logged (it may contain customer domains).
+func (m *Manager) SetScopePolicy(p *scope.Policy) error {
+	if p == nil {
+		return fmt.Errorf("scope 策略为空")
+	}
+	if m.scope == nil || strings.TrimSpace(m.scopePath) == "" {
+		return fmt.Errorf("scope 运行时未初始化")
+	}
+	stored := cloneScopePolicy(p)
+	stored.Normalize()
+	if err := stored.Validate(); err != nil {
+		return fmt.Errorf("校验 scope 策略: %w", err)
+	}
+	data, err := json.MarshalIndent(stored, "", "  ")
+	if err != nil {
+		return fmt.Errorf("序列化 scope 策略: %w", err)
+	}
+	if err := writeScopePolicyFile(m.scopePath, data); err != nil {
+		return err
+	}
+	m.scope.SetPolicy(stored)
+	log.Printf("[scope] 策略已更新: %s（mode=%s digest=%s）", m.scopePath, stored.Mode, m.scope.Digest())
+	return nil
+}
+
+// cloneScopePolicy deep-copies the slices we retain, so a caller that keeps
+// mutating its input cannot silently change the running policy.
+func cloneScopePolicy(p *scope.Policy) *scope.Policy {
+	cp := *p
+	cp.Allow = append([]scope.Rule{}, p.Allow...)
+	cp.Deny = append([]scope.Rule{}, p.Deny...)
+	if p.Window != nil {
+		window := *p.Window
+		cp.Window = &window
+	}
+	return &cp
+}
+
+// emptyScopePolicy builds the policy used when no policy file exists yet.
+// ARTEX_SCOPE_MODE only applies here: once a file exists its own mode wins (the
+// env var is a bootstrap default, not a runtime override). Unknown values fall
+// back to off — a typo must not silently widen the allowed scope.
+func emptyScopePolicy(rawMode string) *scope.Policy {
+	mode := strings.ToLower(strings.TrimSpace(rawMode))
+	switch scope.Mode(mode) {
+	case scope.ModeOff, scope.ModeLab, scope.ModeAuthorized:
+		return &scope.Policy{Version: 1, Mode: scope.Mode(mode)}
+	case "":
+		return &scope.Policy{Version: 1, Mode: scope.ModeOff}
+	default:
+		log.Printf("[scope] %s=%q 不是 off/lab/authorized，按 off 运行", envScopeMode, rawMode)
+		return &scope.Policy{Version: 1, Mode: scope.ModeOff}
+	}
+}
+
+// scopeEnvPath resolves a scope env override, defaulting to a file under the
+// data dir. Relative overrides are resolved against the data dir (already made
+// absolute in NewManager) so they do not depend on the process CWD — same reason
+// the data dir itself is absolutized.
+func scopeEnvPath(env, dir, fallback string) string {
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		return filepath.Join(dir, fallback)
+	}
+	if filepath.IsAbs(raw) {
+		return filepath.Clean(raw)
+	}
+	return filepath.Join(dir, raw)
+}
+
+// scopeAuditMaxBytes parses ARTEX_SCOPE_AUDIT_MAX_BYTES (bytes per audit file).
+// Unset/empty → default; 0 disables rotation; invalid/negative → default with a
+// warning — a typo must not silently turn rotation off and let the file grow
+// unbounded.
+func scopeAuditMaxBytes() int64 {
+	raw := strings.TrimSpace(os.Getenv(envScopeAuditMaxBytes))
+	if raw == "" {
+		return defaultScopeAuditMaxBytes
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		log.Printf("[scope] %s=%q 不是非负整数（字节），按默认 %d 轮转", envScopeAuditMaxBytes, raw, defaultScopeAuditMaxBytes)
+		return defaultScopeAuditMaxBytes
+	}
+	return n
+}
+
+// writeScopePolicyFile persists the policy atomically: a same-directory temp
+// file is renamed over the target, so a crash or a concurrent reader never sees
+// a half-written policy (the file is re-read on every startup).
+func writeScopePolicyFile(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("创建 scope 策略目录 %s: %w", dir, err)
+	}
+	tmp, err := os.CreateTemp(dir, ".scope-policy-*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建 scope 策略临时文件: %w", err)
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("写入 scope 策略 %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("写入 scope 策略 %s: %w", path, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+		return fmt.Errorf("替换 scope 策略 %s: %w", path, err)
+	}
+	return nil
+}
+
+// scopeQuotedValue matches a double-quoted span in an error message, including
+// escaped quotes ("%q" output can contain \" sequences).
+var scopeQuotedValue = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// redactScopeError strips rule values from a policy load error before logging it:
+// the strategy file may contain customer domains/CIDRs, and this log line reaches
+// the UI/SSE log view. Error type and field location (allow[0], window.start, …)
+// are kept, which is what makes a typo diagnosable.
+//
+// Exception: encoding/json's "unknown field" error quotes a JSON key (a schema
+// field name), not a rule value — keeping it is the whole point of that error, so
+// it is logged verbatim.
+func redactScopeError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "unknown field") {
+		return msg
+	}
+	return scopeQuotedValue.ReplaceAllString(msg, `"…"`)
 }
 
 // TrafficEnabled reports whether traffic capture is on (default off). When off,
@@ -806,6 +1064,9 @@ func (m *Manager) Close() error {
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
+	// Audit sink closes after traffic: the proxy can still emit decisions until
+	// its goroutines stop, and a closed Recorder silently drops them (docs §7).
+	m.closeScope()
 	return m.pg.Close()
 }
 
@@ -898,6 +1159,9 @@ func (m *Manager) CreateTaskWithOptions(description, goal string, opts pgdb.Task
 		return nil, err
 	}
 	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	// Share the process-wide runtime (policy + audit) with this task's guard.
+	// The PreToolUse judgment itself lives in guard/guard_scope.go.
+	t.Guard.SetScope(m.scope)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID
@@ -1097,6 +1361,9 @@ func (m *Manager) LoadExisting() []*Task {
 			continue
 		}
 		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		// Also required on the reload path: skipping it would leave tasks that
+		// outlived a restart permanently unmanaged while fresh tasks are managed.
+		t.Guard.SetScope(m.scope)
 		m.tasks[id] = t
 		loaded = append(loaded, t)
 	}

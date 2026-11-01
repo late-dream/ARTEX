@@ -15,6 +15,10 @@ func TestMgmtAPI(t *testing.T) {
 	if err != nil {
 		t.Skipf("database unavailable (%v) — skipping management API test", err)
 	}
+	// Close before t.TempDir's RemoveAll runs (cleanups are LIFO): the scope audit
+	// sink keeps a file handle in the manager's data dir, and Windows refuses to
+	// unlink an open file, which would fail the test's TempDir cleanup.
+	t.Cleanup(func() { _ = m.Close() })
 	if m.pg == nil {
 		t.Skip("postgres unavailable — skipping management API test")
 	}

@@ -24,8 +24,15 @@ const judgeWorkerLane = "judge"
 
 // chatGuard returns a guard wired with the manager's interceptor, used for chat
 // conversations. Called once per applyLLM so a new LLM config always gets a fresh guard.
+// The scope runtime is passed as a shared pointer (policy hot-update happens
+// inside it), so a fresh guard never needs to be rebuilt on a policy change.
 func (s *Server) chatGuard() *guard.Guard {
-	return guard.NewWithInterceptor(s.m.interceptor)
+	g := guard.NewWithInterceptor(s.m.interceptor)
+	// 聊天页与自定义 agent 都走这里（server.go 的 chatAgent / custom agent 各注入一次），
+	// 是最容易漏掉 Guard 的入口；scope 必须在这里注入，否则这两类会话只有拦截规则、
+	// 没有 RoE 判定（它们的 Bash/WebFetch 同样能直接对目标发包）。
+	g.SetScope(s.m.Scope())
+	return g
 }
 
 // wireInterceptReviewer installs the LLM fallback judge into the interceptor. The

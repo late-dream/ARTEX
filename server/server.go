@@ -119,6 +119,15 @@ type Server struct {
 	archiveWake chan struct{}
 	archiveWG   sync.WaitGroup
 	side        *sideQuestionState
+
+	// scopeResolver resolves hostnames for the HTTP tool's scope preflight. nil
+	// means the system resolver; tests inject a fake so they never touch DNS.
+	scopeResolver scopeResolverFunc
+	// scopeDNSCache caches preflight lookups (success 30s / failure 5s) so repeated
+	// tool calls to one host do not re-resolve. The dialer re-checks the resolved
+	// IP anyway, so a stale cache entry cannot widen the real egress boundary.
+	scopeDNSCacheMu sync.Mutex
+	scopeDNSCache   map[string]scopeDNSCacheEntry
 }
 
 // provEntry is a cached provider + its config for one LLM profile id.
@@ -799,6 +808,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
 	mux.HandleFunc("GET /api/settings", s.getSettings)
 	mux.HandleFunc("PUT /api/settings", s.putSettings)
+	// 授权范围（RoE）API。注意与资产侧的 /api/tasks/{id}/scope、
+	// /api/companies/{id}/scope（资产范围/覆盖度）不是同一个概念；handler 在
+	// server/scope_api.go，策略热更新由共享的 scope.Runtime 完成。
+	mux.HandleFunc("GET /api/scope", s.scopeGet)
+	mux.HandleFunc("PUT /api/scope", s.scopePut)
+	mux.HandleFunc("GET /api/scope/audit", s.scopeAudit)
+	mux.HandleFunc("POST /api/scope/check", s.scopeCheck)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)

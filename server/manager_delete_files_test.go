@@ -206,6 +206,9 @@ func TestManagerDeleteTaskRestoresFilesAndTrafficWhenPostgresDeleteFails(t *test
 		t.Fatal(err)
 	}
 	m.traffic = tr
+	// This fixture replaces the manager's Traffic with a freshly opened one, so it
+	// must re-inject the shared scope runtime the same way NewManager does.
+	tr.SetScope(m.Scope())
 	trafficTree := filepath.Join(dataDir, "traffic", host, "GET", "1-0001")
 	if err := os.MkdirAll(trafficTree, 0o755); err != nil {
 		t.Fatal(err)
