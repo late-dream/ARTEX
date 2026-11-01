@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -167,7 +168,7 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	case "script":
 		res, _ = s.runScriptTool(ctx, "test", req.Exec, params, tc)
 	case "http":
-		res, _ = s.runHTTPTool(ctx, req.Exec, params, tc)
+		res, _ = s.runHTTPTool(withScopeHTTPTool(ctx, "http"), req.Exec, params, tc)
 	case "shell":
 		writeErr(w, 400, "shell 类型工具是 bash 环境声明，无可执行内容")
 		return
@@ -279,7 +280,9 @@ func (s *Server) buildCustomTool(t *db.Tool) actool.CoreTool {
 		case "script":
 			return s.runScriptTool(ctx, key, execRaw, params, tc)
 		case "http":
-			return s.runHTTPTool(ctx, execRaw, params, tc)
+			// 工具名进 ctx：HTTP 层 scope 审计（layer="http"）需要能指到是哪个
+			// 自定义工具被拒，且拨号层深层调用拿不到工具名，只能走 ctx。
+			return s.runHTTPTool(withScopeHTTPTool(ctx, key), execRaw, params, tc)
 		default:
 			return actool.Errorf("未知自定义工具类型: " + kind), nil
 		}
@@ -432,6 +435,12 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	if spec.Body != "" {
 		bodyReader = strings.NewReader(renderTemplate(spec.Body, params, identity))
 	}
+	// 预检放在请求构造之后、client.Do 之前：URL 已模板化/解析，能在真正拨号前
+	// 给出可读的平台拒绝；直连路径的权威判定在拨号层（只连预检 pin 过的 IP），
+	// 走显式代理 / 记录代理时由代理层强制，预检只做快速失败。
+	// 通过时把解析出的 IPs pin 进 ctx，直连拨号层只连这些 IP（不再二次解析）。
+	tool, _ := scopeHTTPMetaFrom(ctx)
+	ctx = withScopeHTTPMeta(ctx, tool, method)
 	runCtx, cancel := context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 30000))
 	defer cancel()
 	req, err := http.NewRequestWithContext(runCtx, method, rawURL, bodyReader)
@@ -441,12 +450,30 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	for k, v := range spec.Headers {
 		req.Header.Set(k, renderTemplate(v, params, identity))
 	}
+	// 预检放在请求构造之后、client.Do 之前：URL 已模板化/解析，能在真正拨号前
+	// 给出可读的平台拒绝；直连路径的权威判定在拨号层（只连预检 pin 过的 IP，
+	// 不再二次解析），走显式代理 / 记录代理时由代理层强制，预检只做快速失败。
+	// 通过时把解析出的 IPs pin 进 ctx。
+	target, err := s.scopeTargetForURL(runCtx, req.URL)
+	if err != nil {
+		return actool.Errorf(scopeBlockPrefix + err.Error()), nil
+	}
+	req = req.WithContext(withScopePin(req.Context(), target))
 	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
+	// 每一跳重定向都重新预检并更新 pin（代理路径没有拨号层，靠这里兜住重定向）。
+	client.CheckRedirect = s.scopeCheckRedirect()
 	if tr := s.httpProxyTransport(spec); tr != nil {
+		client.Transport = tr
+	} else if tr := s.scopeDirectTransport(); tr != nil {
+		// 直连路径：拨号层只连预检 pin 过的 IP（按 host+ip:port 再判定），
+		// 环境代理路径由拨号层识别并跳过 pin（见 scoped_dialer.go）。
 		client.Transport = tr
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		if errors.Is(err, errScopeDenied) {
+			return actool.Errorf(scopeBlockPrefix + err.Error()), nil
+		}
 		return actool.Errorf("请求失败: " + err.Error()), nil
 	}
 	defer resp.Body.Close()
