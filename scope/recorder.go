@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -73,6 +74,9 @@ type Entry struct {
 //
 // 落盘是"尽力而为"：进程崩溃可能丢最后几行未刷盘的页缓存；需要强持久化
 // 时由运维侧定期读文件/做快照，而不是让每次工具调用都等磁盘。
+//
+// 轮转（NewRotatingRecorder）只影响磁盘文件，不影响内存环形缓冲：审计页仍能
+// 看到最近 capacity 条记录，磁盘上最多保留两份文件（见 NewRotatingRecorder）。
 type Recorder struct {
 	mu       sync.Mutex
 	capacity int
@@ -84,16 +88,41 @@ type Recorder struct {
 	path     string
 	lastErr  error
 	closed   bool
+	// maxBytes > 0 时当前文件写到该字节数就轮转；written 是当前文件已写字节数
+	// （打开已有文件时从 Stat 回填，避免重启后无界增长）。maxBytes == 0 不轮转。
+	maxBytes int64
+	written  int64
 }
 
 // NewRecorder 创建记录器。jsonlPath 为空时只保留内存；
 // 否则会创建父目录（0755）并以追加模式打开文件（0600：审计可能含目标信息，
 // 只给属主读写）。capacity <= 0 时使用默认容量 2000。
+//
+// 不轮转：文件会随运行时间持续增长。启动期常驻的进程请用 NewRotatingRecorder。
 func NewRecorder(jsonlPath string, capacity int) (*Recorder, error) {
+	return newRecorder(jsonlPath, capacity, 0)
+}
+
+// NewRotatingRecorder 与 NewRecorder 相同，但当前 JSONL 文件写到 maxBytes 字节
+// 时轮转：旧文件改名为 `<path>.1`（覆盖上一份备份），再从空文件继续写。
+// maxBytes <= 0 等价于 NewRecorder（不轮转）。
+//
+// 为什么是"单份备份 + 覆盖"：审计可能长期运行，不设上限会吃满磁盘；保留
+// 无限多份备份又等于换个方式无界增长。单份备份让磁盘占用有硬上限（约
+// 2×maxBytes），代价是只保留最近两个窗口的记录——需要长期审计归档时，应由
+// 运维侧定期采集文件，而不是让记录器无限留。
+func NewRotatingRecorder(jsonlPath string, capacity int, maxBytes int64) (*Recorder, error) {
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+	return newRecorder(jsonlPath, capacity, maxBytes)
+}
+
+func newRecorder(jsonlPath string, capacity int, maxBytes int64) (*Recorder, error) {
 	if capacity <= 0 {
 		capacity = defaultRecorderCapacity
 	}
-	r := &Recorder{capacity: capacity}
+	r := &Recorder{capacity: capacity, maxBytes: maxBytes}
 	if jsonlPath == "" {
 		return r, nil
 	}
@@ -108,6 +137,10 @@ func NewRecorder(jsonlPath string, capacity int) (*Recorder, error) {
 		return nil, fmt.Errorf("打开审计文件 %s: %w", jsonlPath, err)
 	}
 	r.file, r.path = file, jsonlPath
+	if info, statErr := file.Stat(); statErr == nil {
+		// 重启后接着算已有大小，轮转阈值才对"历史文件"同样生效。
+		r.written = info.Size()
+	}
 	return r, nil
 }
 
@@ -138,6 +171,9 @@ func (r *Recorder) Append(e Entry) {
 			line = append(line, '\n')
 			if _, err := r.file.Write(line); err != nil {
 				r.lastErr = fmt.Errorf("写入审计文件 %s: %w", r.path, err)
+			} else {
+				r.written += int64(len(line))
+				r.rotateLocked()
 			}
 		}
 	}
@@ -149,6 +185,54 @@ func (r *Recorder) Append(e Entry) {
 	case DecisionDeny:
 		r.deny++
 	}
+}
+
+// rotateLocked 在审计文件到达 maxBytes 时轮转；调用方必须持有 r.mu。
+// 只在写成功路径调用：轮转是尽力而为，失败必须让审计继续可用——重新打开原
+// 文件继续追加，并关掉本进程的轮转，避免每次 Append 都重试同一个错误。
+func (r *Recorder) rotateLocked() {
+	if r.maxBytes <= 0 || r.file == nil || r.written < r.maxBytes {
+		return
+	}
+	size := r.written
+	backup := r.path + ".1"
+	// Sync 失败不阻止轮转：Append 本来就不承诺强持久化，丢失的只会是最旧一窗。
+	if err := r.file.Sync(); err != nil {
+		r.lastErr = fmt.Errorf("刷盘审计文件 %s: %w", r.path, err)
+	}
+	if err := r.file.Close(); err != nil {
+		r.lastErr = fmt.Errorf("关闭待轮转的审计文件 %s: %w", r.path, err)
+	}
+	r.file = nil
+	r.written = 0
+	// Windows 的 os.Rename 不能覆盖已存在目标，所以先删旧备份。两步之间崩溃会
+	// 丢最旧的一份备份，但当前文件还在，最新审计不受影响。
+	if err := os.Remove(backup); err != nil && !os.IsNotExist(err) {
+		r.lastErr = fmt.Errorf("删除旧审计备份 %s: %w", backup, err)
+	}
+	if err := os.Rename(r.path, backup); err != nil {
+		r.lastErr = fmt.Errorf("轮转审计文件 %s: %w", r.path, err)
+		r.maxBytes = 0 // 放弃轮转，避免每次 Append 重试同一错误
+		_ = r.reopenLocked()
+		return
+	}
+	if err := r.reopenLocked(); err != nil {
+		return // reopenLocked 已记录 lastErr
+	}
+	log.Printf("[scope] 审计文件达到 %d 字节，已轮转为 %s", size, backup)
+}
+
+// reopenLocked 以追加模式重新打开 r.path（轮转成功后、或轮转失败后继续写原文件）。
+// 调用方必须持有 r.mu。
+func (r *Recorder) reopenLocked() error {
+	file, err := os.OpenFile(r.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		r.lastErr = fmt.Errorf("重新打开审计文件 %s: %w", r.path, err)
+		return err
+	}
+	r.file = file
+	r.written = 0
+	return nil
 }
 
 // pushLocked 把记录放进环形缓冲；调用方必须持有 r.mu。
