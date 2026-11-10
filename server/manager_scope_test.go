@@ -19,6 +19,7 @@ func clearScopeEnv(t *testing.T) {
 	t.Setenv(envScopePolicy, "")
 	t.Setenv(envScopeAudit, "")
 	t.Setenv(envScopeMode, "")
+	t.Setenv(envScopeDisable, "")
 }
 
 // initScopeManager 构造一个不碰 PostgreSQL 的 Manager，只为跑 initScope /
@@ -58,6 +59,9 @@ func TestManagerInitScopeDefaults(t *testing.T) {
 	if rt.Digest() == "" {
 		t.Fatal("off 空策略也应有 digest")
 	}
+	if m.ScopeDisabled() {
+		t.Fatal("未显式 -scope-mode off 时不应处于只读禁用态")
+	}
 }
 
 // ARTEX_SCOPE_MODE 只在策略文件缺失时决定空策略的模式；非法值必须回退 off，
@@ -85,6 +89,64 @@ func TestManagerInitScopeModeFromEnv(t *testing.T) {
 				t.Fatal("空策略也应有 digest")
 			}
 		})
+	}
+}
+
+// 显式 -scope-mode=off（cmd/artex 通过 ARTEX_SCOPE_DISABLE 交接）：跳过策略
+// 文件加载，运行时按 off，但文件必须保持原样——重启去掉 flag 即可恢复。
+func TestManagerInitScopeExplicitOffSkipsPolicyFile(t *testing.T) {
+	clearScopeEnv(t)
+	m := &Manager{dir: t.TempDir()}
+	path := filepath.Join(m.dir, "scope-policy.json")
+	const body = `{"version":1,"mode":"lab","allow":[{"type":"cidr","value":"127.0.0.0/8"}]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envScopeDisable, "true") // 显式 off：文件存在也不加载
+
+	var buf bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+
+	m.initScope()
+	t.Cleanup(m.closeScope)
+
+	if got := m.Scope().Policy().Mode; got != scope.ModeOff {
+		t.Fatalf("显式 off 应按 off 运行，实际 mode=%q", got)
+	}
+	if got := m.ScopePath(); got != path {
+		t.Fatalf("ScopePath() = %q，期望 %q", got, path)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("策略文件不应被删除: %v", err)
+	}
+	if string(got) != body {
+		t.Fatalf("策略文件内容被改动: %s", got)
+	}
+	if m.Scope().Recorder() == nil {
+		t.Fatal("显式 off 不应影响审计出口")
+	}
+	if !m.ScopeDisabled() {
+		t.Fatal("显式 off 后 ScopeDisabled() 应为 true")
+	}
+	// 应急停止必须单向：运行期保存策略要被拒绝，且不能写盘。
+	err = m.SetScopePolicy(&scope.Policy{Version: 1, Mode: scope.ModeLab})
+	if !errors.Is(err, ErrScopeDisabled) {
+		t.Fatalf("显式 off 下 SetScopePolicy 应返回 ErrScopeDisabled，实际: %v", err)
+	}
+	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != body {
+		t.Fatalf("被拒绝的保存不应改动策略文件: err=%v body=%s", readErr, got)
+	}
+	logged := buf.String()
+	if !strings.Contains(logged, "跳过策略文件加载") {
+		t.Fatalf("应记录跳过加载日志，实际: %s", logged)
+	}
+	// 成功摘要由 cmd/artex 统一打印，Manager 不再重复"策略已加载"；这里确认禁用
+	// 分支也不会出现任何"已加载"字样。
+	if strings.Contains(logged, "策略已加载") {
+		t.Fatalf("显式 off 不应打印策略已加载，实际: %s", logged)
 	}
 }
 

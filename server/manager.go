@@ -231,6 +231,9 @@ type Manager struct {
 	// permanently strand tasks created during the walk.
 	scope     *scope.Runtime
 	scopePath string // policy file in effect (env override or data-dir default)
+	// scopeDisabled 记录本进程是否以显式 -scope-mode off 启动：为 true 时策略
+	// 文件不加载，且 SetScopePolicy 拒绝运行期热更新（见 ErrScopeDisabled）。
+	scopeDisabled bool
 
 	companyMu sync.Mutex // serializes task/company-scope commits with live handle registration
 	// taskStateMu preserves commit order between PostgreSQL lifecycle writes and
@@ -302,6 +305,11 @@ const (
 	envScopeMode   = "ARTEX_SCOPE_MODE"
 	// envScopeAuditMaxBytes caps one audit file before it is rotated to <path>.1.
 	envScopeAuditMaxBytes = "ARTEX_SCOPE_AUDIT_MAX_BYTES"
+	// envScopeDisable is the internal hand-off from cmd/artex: only an explicit
+	// -scope-mode=off sets it, meaning "skip loading the policy file, keep the
+	// file untouched". It is not a long-term user-facing knob; it borrows the
+	// ARTEX_SCOPE_* prefix only to keep the naming consistent.
+	envScopeDisable = "ARTEX_SCOPE_DISABLE"
 	// defaultScopeAuditMaxBytes is 64 MiB. With one .1 backup this bounds audit
 	// disk usage at ~128 MiB; operators needing longer retention should collect
 	// the files periodically instead of disabling the cap.
@@ -309,6 +317,12 @@ const (
 	// scopeRecorderCapacity is the in-memory audit ring size (docs §7: 2000).
 	scopeRecorderCapacity = 2000
 )
+
+// ErrScopeDisabled 表示进程以显式 -scope-mode off 启动：策略文件不加载、运行期
+// 也不允许通过 API 保存策略。应急停止必须是单向的，否则一次误点"保存"就把
+// 拦截重新打开，操作者却以为范围仍处于关闭状态。HTTP 层把它映射成 409
+// Conflict：请求本身合法，拒绝它的是当前进程状态。
+var ErrScopeDisabled = errors.New("scope 已按 -scope-mode off 禁用：运行期不允许保存策略，请去掉该 flag 后重启")
 
 // ConcurrencyLimit returns whether the simultaneous-running-task cap is enabled and
 // its limit (default 5 when enabled but unset). limit is always >=1 when enabled.
@@ -500,18 +514,32 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 func (m *Manager) initScope() {
 	m.scopePath = scopeEnvPath(envScopePolicy, m.dir, "scope-policy.json")
 
-	policy, policyErr := scope.LoadPolicy(m.scopePath)
-	switch {
-	case policyErr == nil:
-		// Loaded; the file's own mode wins over ARTEX_SCOPE_MODE.
-	case errors.Is(policyErr, os.ErrNotExist):
-		policy = emptyScopePolicy(os.Getenv(envScopeMode))
-		log.Printf("[scope] 未找到策略文件 %s，按 mode=%s 运行（可用 %s 指定默认模式）", m.scopePath, policy.Mode, envScopeMode)
-	default:
-		// Only path + redacted error, never the policy body: it may contain
-		// customer domains/CIDRs, and this log line goes to the UI/SSE log view.
-		log.Printf("[scope] 策略加载失败，按 off 运行: %s", redactScopeError(policyErr))
-		policy = nil // NewRuntime(nil) falls back to off
+	// Explicit -scope-mode=off is the operator's emergency stop: skip loading the
+	// policy file but never modify it — restarting without the flag restores the
+	// previous policy untouched. ARTEX_SCOPE_MODE=off alone cannot express that:
+	// the week-3 contract is "a policy file's mode wins over the env var", and a
+	// plain restart without flags (start.bat/start.sh) must NOT silently disarm
+	// an existing lab policy.
+	disabled := scopeDisabledByEnv()
+	m.scopeDisabled = disabled
+	var policy *scope.Policy
+	var policyErr error
+	if disabled {
+		log.Printf("[scope] 显式 off：跳过策略文件加载（文件保持原样）: %s", m.scopePath)
+	} else {
+		policy, policyErr = scope.LoadPolicy(m.scopePath)
+		switch {
+		case policyErr == nil:
+			// Loaded; the file's own mode wins over ARTEX_SCOPE_MODE.
+		case errors.Is(policyErr, os.ErrNotExist):
+			policy = emptyScopePolicy(os.Getenv(envScopeMode))
+			log.Printf("[scope] 未找到策略文件 %s，按 mode=%s 运行（可用 %s 指定默认模式）", m.scopePath, policy.Mode, envScopeMode)
+		default:
+			// Only path + redacted error, never the policy body: it may contain
+			// customer domains/CIDRs, and this log line goes to the UI/SSE log view.
+			log.Printf("[scope] 策略加载失败，按 off 运行: %s", redactScopeError(policyErr))
+			policy = nil // NewRuntime(nil) falls back to off
+		}
 	}
 
 	auditPath := scopeEnvPath(envScopeAudit, m.dir, "scope-audit.jsonl")
@@ -525,9 +553,8 @@ func (m *Manager) initScope() {
 	}
 	m.scope = scope.NewRuntime(policy, rec)
 
-	if policyErr == nil {
-		log.Printf("[scope] 策略已加载: %s（mode=%s digest=%s）", m.scopePath, m.scope.Policy().Mode, m.scope.Digest())
-	}
+	// 成功加载不在这里打日志：cmd/artex 启动后会统一打印一行 mode/policy/digest
+	// 摘要（见 main.run），这里再打一行只会让日志页重复、更难读。
 	if auditErr == nil && strings.TrimSpace(auditPath) != "" {
 		if auditMaxBytes > 0 {
 			log.Printf("[scope] 审计写入 %s（单文件上限 %d 字节，超出轮转为 .1）", auditPath, auditMaxBytes)
@@ -555,6 +582,11 @@ func (m *Manager) closeScope() {
 // must pass it to the nil-safe guard/traffic SetScope.
 func (m *Manager) Scope() *scope.Runtime { return m.scope }
 
+// ScopeDisabled reports whether this process was started with an explicit
+// -scope-mode off: the policy file is not loaded and runtime policy updates are
+// rejected (ErrScopeDisabled). Restarting without the flag restores both.
+func (m *Manager) ScopeDisabled() bool { return m != nil && m.scopeDisabled }
+
 // ScopePath returns the policy file path in effect (env override or the data-dir
 // default), for the GET /api/scope response and startup logs.
 func (m *Manager) ScopePath() string { return m.scopePath }
@@ -567,6 +599,9 @@ func (m *Manager) ScopePath() string { return m.scopePath }
 // can confirm which version the process picked up. The policy body is never
 // logged (it may contain customer domains).
 func (m *Manager) SetScopePolicy(p *scope.Policy) error {
+	if m.scopeDisabled {
+		return ErrScopeDisabled
+	}
 	if p == nil {
 		return fmt.Errorf("scope 策略为空")
 	}
@@ -633,6 +668,14 @@ func scopeEnvPath(env, dir, fallback string) string {
 		return filepath.Clean(raw)
 	}
 	return filepath.Join(dir, raw)
+}
+
+// scopeDisabledByEnv reports whether the explicit-off hand-off from cmd/artex is
+// set. ParseBool is deliberate: a stray/typo value must not disable the policy
+// load (that would silently weaken enforcement), so only true/1/yes enable it.
+func scopeDisabledByEnv() bool {
+	v, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(envScopeDisable)))
+	return err == nil && v
 }
 
 // scopeAuditMaxBytes parses ARTEX_SCOPE_AUDIT_MAX_BYTES (bytes per audit file).

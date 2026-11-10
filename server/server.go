@@ -815,6 +815,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/scope", s.scopePut)
 	mux.HandleFunc("GET /api/scope/audit", s.scopeAudit)
 	mux.HandleFunc("POST /api/scope/check", s.scopeCheck)
+	mux.HandleFunc("POST /api/scope/validate", s.scopeValidate)
+	mux.HandleFunc("GET /api/scope/preset/lab", s.scopePresetLab)
 	// 漏洞 IM 推送。渠道是「多实例 + 各自过滤规则」的资源，因此独立成一组
 	// REST 接口，而不是塞进扁平的 /api/settings 键值里。
 	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
@@ -1473,6 +1475,10 @@ type createTaskReq struct {
 	CoverageEnabled      *bool    `json:"coverage_enabled,omitempty"`  // 资产覆盖度功能;省略/null=默认开(true)。false=关闭覆盖度计算/展示/自动累积范围+隐藏 add_task_scope/list_untested_assets。company 关联不受影响。
 	// InterceptRules 任务级资产拦截/允许规则(创建时录入,存 task_intercept_rules,不进全局表)。
 	InterceptRules []taskInterceptRuleReq `json:"intercept_rules,omitempty"`
+	// Targets 是创建前显式列出的目标(URL / IP / 域名 / host:port)，只用于授权范围
+	// best-effort 预检：越界会拒绝创建、解析失败给 warning；不参与任务执行，也不改变
+	// Agent 的探索目标。不填则完全跳过预检（默认行为不变）。
+	Targets []string `json:"targets,omitempty"`
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1524,6 +1530,13 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "任务级拦截规则无效："+err.Error())
 		return
 	}
+	// 授权范围 best-effort 预检：只判请求里显式的 targets；mode=off/策略未加载直接放行。
+	// 明确越界 → 400（任务不落库），解析失败/格式不支持 → warning（不阻止创建）。
+	preflightWarnings, rejectMsg := s.preflightCreateTaskTargets(r.Context(), req.Targets)
+	if rejectMsg != "" {
+		writeErr(w, http.StatusBadRequest, rejectMsg)
+		return
+	}
 	t, err := s.m.CreateTaskWithOptions(req.Description, req.Goal, db.TaskCreateOptions{
 		Name: strings.TrimSpace(req.Name), CategoryID: req.CategoryID,
 		SourceTaskIDs: sourceIDs, CompanyIDs: req.CompanyIDs, LLMProfileIDs: req.LLMProfileIDs,
@@ -1547,7 +1560,12 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	// 共享的建后流程(seed + 种子意图 + 后台目标分解 + engine.Run),与 spawn_task 复用同一段。
 	// launchTask 内部异步,不阻塞 UI —— 目标分解在后台可见地进行。
 	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
-	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
+	dto := taskDTO(t, s.resolvedTaskStatus(t))
+	if len(preflightWarnings) > 0 {
+		log.Printf("[scope] 任务 #%s 创建预检提示: %s", t.ID, strings.Join(preflightWarnings, "；"))
+		dto.Warnings = preflightWarnings
+	}
+	writeJSON(w, 201, dto)
 }
 
 func (s *Server) validateTaskProfileIDs(ids []int64) error {

@@ -56,13 +56,25 @@ func scopeAPIDecode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any
 	return out
 }
 
+// scopeAPIAuditResponse 解码 audit 端点的 {entries,total,allow,deny}。
+func scopeAPIAuditResponse(t *testing.T, rec *httptest.ResponseRecorder) (entries []map[string]any, total, allow, deny int) {
+	t.Helper()
+	var out struct {
+		Entries []map[string]any `json:"entries"`
+		Total   int              `json:"total"`
+		Allow   int              `json:"allow"`
+		Deny    int              `json:"deny"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("audit 响应不是 {entries,total,allow,deny}（code=%d body=%s）: %v", rec.Code, rec.Body.String(), err)
+	}
+	return out.Entries, out.Total, out.Allow, out.Deny
+}
+
 func scopeAPIAuditEntries(t *testing.T, rec *httptest.ResponseRecorder) []map[string]any {
 	t.Helper()
-	var out []map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("audit 响应不是 JSON 数组（code=%d body=%s）: %v", rec.Code, rec.Body.String(), err)
-	}
-	return out
+	entries, _, _, _ := scopeAPIAuditResponse(t, rec)
+	return entries
 }
 
 const scopeAPILabPolicy = `{"policy":{"version":1,"mode":"lab","allow":[{"type":"cidr","value":"127.0.0.0/8"}]}}`
@@ -215,44 +227,209 @@ func TestScopeAPICheckHasNoSideEffects(t *testing.T) {
 	}
 }
 
-// 审计端点：limit 校验、鉴权、最近条目与 stats。
+// 审计端点：参数校验、decision/layer 过滤、{entries,total,allow,deny} 计数、
+// 最新优先；过滤只影响本次读取，不影响 GET /api/scope 的累计 stats。
 func TestScopeAPIAudit(t *testing.T) {
 	m, h, token := newScopeAPIFixture(t)
 	if rec := scopeAPICall(t, h, "", http.MethodGet, "/api/scope/audit", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("未鉴权 audit 应为 401，实际 %d", rec.Code)
 	}
-	for _, q := range []string{"?limit=0", "?limit=abc", "?limit=2001"} {
+	for _, q := range []string{"?limit=0", "?limit=abc", "?limit=1001", "?decision=blocked", "?layer=dns"} {
 		if rec := scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit"+q, ""); rec.Code != http.StatusBadRequest {
-			t.Fatalf("audit %s 应 400，实际 %d", q, rec.Code)
+			t.Fatalf("audit %s 应 400，实际 %d (%s)", q, rec.Code, rec.Body.String())
 		}
 	}
-	rec := scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?limit=5", "")
+
+	// 空审计：entries 是空数组（不是 null），计数全 0。
+	rec := scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("audit = %d (%s)", rec.Code, rec.Body.String())
 	}
-	if entries := scopeAPIAuditEntries(t, rec); len(entries) != 0 {
-		t.Fatalf("新 Manager 审计应为空: %v", entries)
+	entries, total, allow, deny := scopeAPIAuditResponse(t, rec)
+	if len(entries) != 0 || total != 0 || allow != 0 || deny != 0 {
+		t.Fatalf("新 Manager 审计应为空: entries=%v total=%d allow=%d deny=%d", entries, total, allow, deny)
+	}
+	if !strings.Contains(rec.Body.String(), `"entries":[]`) {
+		t.Fatalf("空审计的 entries 应为 []，实际: %s", rec.Body.String())
 	}
 
-	// 直接向共享 Recorder 追加一条，确认 API 读的是同一个 sink。
+	// 直接向共享 Recorder 追加 4 条（新→旧：http-allow, guard-deny, proxy-deny,
+	// bash-allow），确认 API 读的是同一个 sink 且过滤/计数正确。
 	recorder := m.Scope().Recorder()
 	if recorder == nil {
 		t.Skip("scope audit recorder unavailable")
 	}
-	recorder.Append(scope.Entry{
-		Layer: scope.LayerGuard, Tool: "Bash", Target: "http://127.0.0.1:8080/x",
-		Decision: scope.DecisionAllow, Code: scope.CodeAllowLabDefault, PolicyDigest: m.Scope().Digest(),
-	})
-	entries := scopeAPIAuditEntries(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?limit=5", ""))
-	if len(entries) != 1 {
-		t.Fatalf("audit 应返回 1 条，实际 %d", len(entries))
+	digest := m.Scope().Digest()
+	recorder.Append(scope.Entry{Layer: scope.LayerGuard, Tool: "bash-allow", Decision: scope.DecisionAllow, Code: scope.CodeAllowLabDefault, PolicyDigest: digest})
+	recorder.Append(scope.Entry{Layer: scope.LayerProxy, Tool: "proxy-deny", Decision: scope.DecisionDeny, Code: scope.CodeDenyPublicEgress, PolicyDigest: digest})
+	recorder.Append(scope.Entry{Layer: scope.LayerGuard, Tool: "guard-deny", Decision: scope.DecisionDeny, Code: scope.CodeDenyPublicEgress, PolicyDigest: digest})
+	recorder.Append(scope.Entry{Layer: scope.LayerHTTP, Tool: "http-allow", Method: "GET", Decision: scope.DecisionAllow, Code: scope.CodeAllowRule, PolicyDigest: digest})
+
+	entries, total, allow, deny = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit", ""))
+	if len(entries) != 4 || total != 4 || allow != 2 || deny != 2 {
+		t.Fatalf("无过滤应为 4 条/2 allow/2 deny: entries=%d total=%d allow=%d deny=%d", len(entries), total, allow, deny)
 	}
-	if entries[0]["tool"] != "Bash" || entries[0]["decision"] != string(scope.DecisionAllow) {
-		t.Fatalf("audit 条目异常: %v", entries[0])
+	if entries[0]["tool"] != "http-allow" || entries[3]["tool"] != "bash-allow" {
+		t.Fatalf("审计应按时间倒序（最新在前）: %v", entries)
 	}
+
+	// decision=deny：deny 计数只统计命中条目。
+	entries, total, allow, deny = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?decision=deny", ""))
+	if len(entries) != 2 || total != 2 || allow != 0 || deny != 2 {
+		t.Fatalf("decision=deny 过滤异常: entries=%d total=%d allow=%d deny=%d", len(entries), total, allow, deny)
+	}
+	for _, e := range entries {
+		if e["decision"] != string(scope.DecisionDeny) {
+			t.Fatalf("decision=deny 返回了非 deny 条目: %v", e)
+		}
+	}
+
+	// layer=guard（大小写不敏感）：1 allow + 1 deny。
+	entries, total, allow, deny = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?layer=GUARD", ""))
+	if len(entries) != 2 || total != 2 || allow != 1 || deny != 1 {
+		t.Fatalf("layer=guard 过滤异常: entries=%d total=%d allow=%d deny=%d", len(entries), total, allow, deny)
+	}
+
+	// 组合过滤：guard 且 deny → 只剩 guard-deny。
+	entries, total, _, _ = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?layer=guard&decision=deny", ""))
+	if len(entries) != 1 || total != 1 || entries[0]["tool"] != "guard-deny" {
+		t.Fatalf("组合过滤异常: %v", entries)
+	}
+
+	// limit 只截断 entries；total/allow/deny 仍反映扫描窗口内的命中。
+	entries, total, allow, deny = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?limit=2", ""))
+	if len(entries) != 2 || total != 4 || allow != 2 || deny != 2 {
+		t.Fatalf("limit=2 应截断 entries 但保留 total: entries=%d total=%d allow=%d deny=%d", len(entries), total, allow, deny)
+	}
+	entries, total, allow, deny = scopeAPIAuditResponse(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope/audit?limit=2&decision=allow", ""))
+	if len(entries) != 2 || total != 2 || allow != 2 || deny != 0 {
+		t.Fatalf("limit=2&decision=allow 过滤异常: entries=%d total=%d allow=%d deny=%d", len(entries), total, allow, deny)
+	}
+
+	// GET /api/scope 的 stats 是进程累计值，不受审计过滤影响。
 	stats, _ := scopeAPIDecode(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope", ""))["stats"].(map[string]any)
-	if stats["allow"] != float64(1) || stats["deny"] != float64(0) {
-		t.Fatalf("audit stats 异常: %v", stats)
+	if stats["allow"] != float64(2) || stats["deny"] != float64(2) {
+		t.Fatalf("累计 stats 异常: %v", stats)
+	}
+}
+
+// POST /api/scope/validate：只解析/校验/归一，不写文件、不换策略指针、不写审计。
+func TestScopeAPIValidateDoesNotPersist(t *testing.T) {
+	m, h, token := newScopeAPIFixture(t)
+	initialDigest := m.Scope().Digest()
+	if _, err := os.Stat(m.ScopePath()); !os.IsNotExist(err) {
+		t.Fatalf("初始不应存在策略文件: %v", err)
+	}
+
+	if rec := scopeAPICall(t, h, "", http.MethodPost, "/api/scope/validate", `{"version":1,"mode":"lab"}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("未鉴权 validate 应为 401，实际 %d", rec.Code)
+	}
+
+	// 与当前 off 空策略等价：ok + digest 相同 + 无 diff。
+	rec := scopeAPICall(t, h, token, http.MethodPost, "/api/scope/validate", `{"version":1,"mode":"off"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("validate 等价策略 = %d (%s)", rec.Code, rec.Body.String())
+	}
+	out := scopeAPIDecode(t, rec)
+	if out["ok"] != true || out["digest"] != initialDigest {
+		t.Fatalf("等价策略应 ok 且 digest 一致: %v", out)
+	}
+	if _, hasDiff := out["diff"]; hasDiff {
+		t.Fatalf("与当前策略等价时不应返回 diff: %v", out)
+	}
+
+	// 合法但不同于当前：返回 ok/digest/diff，且不落盘、不换指针。
+	const labBody = `{"version":1,"mode":"lab","allow":[{"type":"cidr","value":"127.0.0.0/8"}],"deny":[],"budget":{"max_requests_per_target":500}}`
+	rec = scopeAPICall(t, h, token, http.MethodPost, "/api/scope/validate", labBody)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("validate 合法策略 = %d (%s)", rec.Code, rec.Body.String())
+	}
+	out = scopeAPIDecode(t, rec)
+	if out["ok"] != true {
+		t.Fatalf("validate 应返回 ok=true: %v", out)
+	}
+	digest, _ := out["digest"].(string)
+	if digest == "" || digest == initialDigest {
+		t.Fatalf("validate digest = %q（initial=%q）", digest, initialDigest)
+	}
+	diff, _ := out["diff"].(map[string]any)
+	if diff["changed"] != true || diff["mode_from"] != string(scope.ModeOff) || diff["mode_to"] != string(scope.ModeLab) {
+		t.Fatalf("diff 摘要异常: %v", diff)
+	}
+	if diff["allow_from"] != float64(0) || diff["allow_to"] != float64(1) {
+		t.Fatalf("diff 规则条数异常: %v", diff)
+	}
+	if m.Scope().Digest() != initialDigest {
+		t.Fatal("validate 不应改变运行时策略")
+	}
+	if _, err := os.Stat(m.ScopePath()); !os.IsNotExist(err) {
+		t.Fatalf("validate 不应写策略文件: %v", err)
+	}
+	if stats, _ := scopeAPIDecode(t, scopeAPICall(t, h, token, http.MethodGet, "/api/scope", ""))["stats"].(map[string]any); stats["allow"] != float64(0) || stats["deny"] != float64(0) {
+		t.Fatalf("validate 不应写审计/计数: %v", stats)
+	}
+
+	// 非法输入一律 400，错误信息中文且带字段定位（不回显策略正文）。
+	bads := []struct {
+		body string
+		want string
+	}{
+		{`{"version":1,"mode":"bogus"}`, "mode"},
+		{`{"version":1,"allow":[{"type":"port","value":"80"}]}`, "allow[0]"},
+		{`{"version":1,"modee":"lab"}`, "unknown field"},
+		{`{`, "解析策略 JSON"},
+		{``, "请求体为空"},
+		{`null`, "null"},
+	}
+	for _, tc := range bads {
+		rec := scopeAPICall(t, h, token, http.MethodPost, "/api/scope/validate", tc.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("validate 非法输入 %q 应 400，实际 %d (%s)", tc.body, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("validate 错误应含 %q，实际: %s", tc.want, rec.Body.String())
+		}
+	}
+	if m.Scope().Digest() != initialDigest {
+		t.Fatal("非法 validate 不应改变运行时策略")
+	}
+}
+
+// GET /api/scope/preset/lab：返回默认 lab 策略，结构与 digest 正确且无副作用。
+func TestScopeAPIPresetLab(t *testing.T) {
+	m, h, token := newScopeAPIFixture(t)
+	if rec := scopeAPICall(t, h, "", http.MethodGet, "/api/scope/preset/lab", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("未鉴权 preset 应为 401，实际 %d", rec.Code)
+	}
+	rec := scopeAPICall(t, h, token, http.MethodGet, "/api/scope/preset/lab", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preset/lab = %d (%s)", rec.Code, rec.Body.String())
+	}
+	// 原始响应必须是可直接放进 textarea 的合法策略 JSON。
+	p, err := scope.ParsePolicy(rec.Body.Bytes())
+	if err != nil {
+		t.Fatalf("preset 响应不是合法策略: %v", err)
+	}
+	want := scope.DefaultLabPolicy()
+	if p.Mode != scope.ModeLab || p.Version != 1 {
+		t.Fatalf("preset 模式/版本异常: mode=%q version=%d", p.Mode, p.Version)
+	}
+	if len(p.Allow) != 6 || len(p.Deny) != 2 {
+		t.Fatalf("preset 规则数异常: allow=%d deny=%d", len(p.Allow), len(p.Deny))
+	}
+	if p.Budget != want.Budget {
+		t.Fatalf("preset budget = %+v，期望 %+v", p.Budget, want.Budget)
+	}
+	if got, wantDigest := p.Digest(), want.Digest(); got != wantDigest {
+		t.Fatalf("preset digest = %s，期望 %s", got, wantDigest)
+	}
+
+	// 无副作用：不换运行时策略、不写策略文件。
+	if m.Scope().Digest() == p.Digest() {
+		t.Fatal("preset 不应改变运行时策略")
+	}
+	if _, err := os.Stat(m.ScopePath()); !os.IsNotExist(err) {
+		t.Fatalf("preset 不应写策略文件: %v", err)
 	}
 }
 

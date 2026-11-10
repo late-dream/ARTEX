@@ -61,6 +61,9 @@ type TaskDTO struct {
 	ArchiveBlockedBy   string             `json:"archive_blocked_by_task_id,omitempty"`
 	CompanyIDs         []int64            `json:"company_ids"`
 	CoverageEnabled    bool               `json:"coverage_enabled"` // 资产覆盖度功能开关(创建时定)
+	// Warnings 只在任务创建响应里出现（授权范围预检的提示性信息），其余列表/详情
+	// 接口为空并因 omitempty 省略，前端可据此 toast 提示。
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // FindingSeverityDTO 是任务列表里按严重度分档的漏洞计数（严重/高/中/低）。
