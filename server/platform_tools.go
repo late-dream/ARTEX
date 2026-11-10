@@ -212,6 +212,13 @@ func (s *Server) toolCreateCustomTool() actool.CoreTool {
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
 			}
+			// command/script 等价于在本机执行任意命令：Agent 主动创建默认拒绝，
+			// 必须由管理员显式开启 ARTEX_ALLOW_AGENT_LOCAL_EXEC=1。
+			if a.Kind == "command" || a.Kind == "script" {
+				if err := checkAgentLocalExec(); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+			}
 			if exist, _ := s.m.pg.GetTool(a.Key); exist != nil {
 				return actool.Errorf("该 key 已存在: " + a.Key), nil
 			}
@@ -237,6 +244,12 @@ func (s *Server) toolUpdateCustomTool() actool.CoreTool {
 			}
 			if a.Kind == "http" && !hasSchemaProps(a.Schema) {
 				return actool.Errorf("http 工具必须提供参数 JSON Schema(不能留空)"), nil
+			}
+			// 修改成 command/script 同样是获得本地执行能力，与创建走同一道门。
+			if a.Kind == "command" || a.Kind == "script" {
+				if err := checkAgentLocalExec(); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
 			}
 			if err := s.m.pg.UpdateCustomTool(toDBTool(a)); err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -303,6 +316,16 @@ func (s *Server) toolCreateMCP() actool.CoreTool {
 			if strings.TrimSpace(a.Name) == "" || strings.TrimSpace(a.Transport) == "" {
 				return actool.Errorf("name / transport 必填"), nil
 			}
+			// stdio 会在平台宿主上拉起子进程：Agent 主动创建默认拒绝（管理员显式
+			// 打开后才允许），并始终接受命令白名单约束。
+			if a.Transport == "stdio" {
+				if err := checkAgentLocalExec(); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+			}
+			if err := checkMCPSave(a.Transport, a.Command); err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
 			id, err := s.m.pg.SaveMCP(a.toDB())
 			if err != nil {
 				return actool.Errorf(err.Error()), nil
@@ -319,6 +342,14 @@ func (s *Server) toolUpdateMCP() actool.CoreTool {
 			_ = json.Unmarshal(in, &a)
 			if a.ID == 0 {
 				return actool.Errorf("id 必填"), nil
+			}
+			if a.Transport == "stdio" {
+				if err := checkAgentLocalExec(); err != nil {
+					return actool.Errorf(err.Error()), nil
+				}
+			}
+			if err := checkMCPSave(a.Transport, a.Command); err != nil {
+				return actool.Errorf(err.Error()), nil
 			}
 			if _, err := s.m.pg.SaveMCP(a.toDB()); err != nil {
 				return actool.Errorf(err.Error()), nil

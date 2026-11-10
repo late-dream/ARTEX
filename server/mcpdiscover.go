@@ -24,8 +24,10 @@ type mcpClient interface {
 func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 	switch m.Transport {
 	case "stdio":
-		if m.Command == "" {
-			return nil, fmt.Errorf("stdio 传输缺少命令")
+		// 连接前再校验一次：即使配置是直接写库/旧版本留下的，未命中白名单的命令
+		// 也绝不启动（创建期检查可以被绕过，执行期不行）。
+		if err := checkMCPStdioCommand(m.Command); err != nil {
+			return nil, err
 		}
 		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
 	case "http":

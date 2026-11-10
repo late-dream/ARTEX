@@ -14,7 +14,9 @@
 #   - vulnlab（Juice Shop）只在 labnet 内部可达，默认不映射宿主机端口
 #     服务名即容器主机名：策略示例里的 domain "vulnlab" 依赖它
 #   - labnet 是普通 bridge，不设 internal: true —— artex 需要访问外网 LLM；
-#     egress 收口方案留到第 4 周
+#     生产/评审环境请再用 deploy/lab/egress-firewall.sh 对 artex 容器做宿主机
+#     出站白名单（Linux root，见该脚本头部说明），把"Bash 原始 socket 绕过代理"
+#     收口到"只能直连靶场网段 + 显式 LLM 端点"。
 
 name: artex-lab
 
@@ -71,6 +73,10 @@ services:
       start_period: 30s
     networks:
       - labnet
+    # 禁止容器内进程通过 setuid/文件能力提权；Bash 工具本身仍按需保留默认能力
+    # （nmap 等工具可能依赖 CAP_NET_RAW，这里不做 cap_drop ALL 的破坏性收紧）。
+    security_opt:
+      - no-new-privileges:true
     restart: unless-stopped
 
   vulnlab:

@@ -870,6 +870,12 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// 管理员保存路径也要过 stdio 命令白名单（ARTEX_MCP_STDIO_ALLOWLIST）：
+	// 白名单一旦配置，所有来源都必须命中，否则它只是 UI 提示而不是策略。
+	if err := checkMCPSave(m.Transport, m.Command); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	isNew := m.ID == 0
 	id, err := pg.SaveMCP(&m)
 	if err != nil {

@@ -201,6 +201,11 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 	ctx, cancel := context.WithTimeout(context.Background(), scopeProxyResolveBudget)
 	resolved := s.t.resolveScopeTarget(ctx, target)
 	cancel()
+	// 判定用的 IP 同时记入 pin 表：上游拨号（pinproxy.go）只连这组地址，
+	// 不会在判定之后重新解析出另一个答案（DNS rebinding / 答案轮换）。
+	if s.t.pins != nil {
+		s.t.pins.put(resolved.Host, resolved.Port, resolved.IPs)
+	}
 
 	decision, digest := rt.Evaluate(resolved, time.Now())
 	if decision.Allow {

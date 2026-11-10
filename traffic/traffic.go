@@ -17,7 +17,6 @@ import (
 	"io/fs"
 	"log"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -171,6 +170,17 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
+	// pins maps host:port to the IPs resolved during the scope judgment, so the
+	// upstream dial uses exactly the addresses that were judged (R3: no second
+	// DNS answer between check and connect). See pinproxy.go.
+	pins *upstreamPinStore
+	// pinProxyURL/pinLn are the in-process CONNECT proxy installed as the
+	// go-mitmproxy upstream proxy; nil when it failed to start (fallback: library
+	// dialing, i.e. the old rebinding window remains; logged).
+	pinProxyURL atomic.Pointer[url.URL]
+	pinLn       net.Listener
+	// pinSocksWarn keeps the "socks5 upstream cannot be pinned" warning to one line.
+	pinSocksWarn sync.Once
 	// scope is the process-wide RoE runtime. Atomic so a late SetScope cannot
 	// race the proxy's addon goroutines if it ever becomes hot-swappable; today
 	// the manager injects it once after Open, before Start. Policy hot-update
@@ -208,7 +218,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{})}
+	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), pins: newUpstreamPinStore()}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -231,7 +241,13 @@ func Open(dir, addr string) (*Traffic, error) {
 	// a direct dial. When a global egress proxy IS configured (SetUpstreamProxy),
 	// every captured request — intercepted AND transparently tunneled — is
 	// forwarded through it instead, so no host leaks the real source IP.
-	p.SetUpstreamProxy(func(*http.Request) (*url.URL, error) { return t.upstream.Load(), nil })
+	//
+	// A local pin proxy is inserted as that upstream (pinproxy.go): it dials the
+	// IPs resolved during the scope judgment instead of re-resolving the hostname.
+	// socks5 upstreams fall back to library dialing (a CONNECT target cannot be
+	// rewritten for them); the fallback is logged.
+	t.startUpstreamPinProxy()
+	p.SetUpstreamProxy(t.upstreamProxyForDialer)
 	// Fail-open: MITM every host by default, EXCEPT ones a prior request proved we
 	// can't intercept without breaking (see maybePassthrough). Those are tunneled
 	// transparently so the request still reaches the target instead of being killed.
@@ -403,6 +419,9 @@ func (t *Traffic) Start() error { return t.proxy.Start() }
 func (t *Traffic) Close() error {
 	if t.closed != nil {
 		t.closeOnce.Do(func() { close(t.closed) })
+	}
+	if t.pinLn != nil {
+		_ = t.pinLn.Close()
 	}
 	t.reaping.Wait()
 	return t.db.Close()
