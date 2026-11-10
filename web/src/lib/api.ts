@@ -71,6 +71,11 @@ import type {
   NotificationMeta,
   PromptVar,
   PromptVersion,
+  ScopeAuditPage,
+  ScopeCheckResult,
+  ScopePolicy,
+  ScopeState,
+  ScopeValidateResult,
   SessionTokenUsage,
   Settings,
   Severity,
@@ -260,6 +265,8 @@ export const api = {
     planHeartbeatSeconds?: number;
     coverageEnabled?: boolean;
     interceptRules?: AssetInterceptRuleInput[];
+    /** 可选：显式列出的目标（URL / IP / 域名 / host:port），仅用于创建前的授权范围预检。 */
+    targets?: string[];
   }) =>
     post<Task>("/tasks", {
       name: input.name ?? "",
@@ -274,6 +281,7 @@ export const api = {
       plan_heartbeat_seconds: input.planHeartbeatSeconds ?? 0, // 0 = 后端归一到默认 600(10min)
       coverage_enabled: input.coverageEnabled ?? true, // 默认开;false=关闭资产覆盖度功能
       intercept_rules: input.interceptRules ?? [], // 任务级资产拦截规则
+      targets: input.targets ?? [], // 授权范围预检目标（不参与执行）
     }),
   taskCategories: () => get<{ categories: TaskCategory[] }>("/task-categories").then((r) => arr(r.categories)),
   updateTask: (id: string, input: { name?: string; pinned?: boolean }) => patch<Task>(`/tasks/${id}`, input),
@@ -903,6 +911,30 @@ export const api = {
   },
   stopChat: (taskId: string) => post<{ status: string }>(`/tasks/${taskId}/chat/stop`, {}),
   gc: (ttl = 86400) => post<{ removed: number }>(`/gc?ttl=${ttl}`, {}),
+
+  // ---- 授权范围（RoE / scope）----
+  // 与「资产范围/覆盖度」的 task scope 无关。策略只存文件、PUT 后热更新。
+  scope: () => get<ScopeState>("/scope"),
+  // 审计：过滤与计数在 Handler 层做；entries 最多 limit 条，total 是命中数。
+  scopeAudit: (opts: { limit?: number; decision?: "allow" | "deny"; layer?: string } = {}) => {
+    const p = new URLSearchParams();
+    p.set("limit", String(opts.limit ?? 200));
+    if (opts.decision) p.set("decision", opts.decision);
+    if (opts.layer) p.set("layer", opts.layer);
+    return get<ScopeAuditPage>(`/scope/audit?${p.toString()}`).then((r) => ({
+      entries: arr(r?.entries),
+      total: r?.total ?? 0,
+      allow: r?.allow ?? 0,
+      deny: r?.deny ?? 0,
+    }));
+  },
+  // 校验：body 就是策略 JSON 本身（不要包 {policy}），失败时后端返回带字段定位的中文错误。
+  scopeValidate: (policy: unknown) =>
+    http<ScopeValidateResult>("/scope/validate", { method: "POST", body: JSON.stringify(policy) }),
+  // 保存：PUT body 是 {policy}；成功后返回新 digest，并已热更新运行时策略。
+  scopeSave: (policy: unknown) => put<{ digest: string; mode: string; changed: boolean }>("/scope", { policy }),
+  scopeCheck: (input: { url?: string; host?: string; port?: number }) => post<ScopeCheckResult>("/scope/check", input),
+  scopePresetLab: () => get<ScopePolicy>("/scope/preset/lab"),
 
   // ---- LLM ----
   getLLM: () =>

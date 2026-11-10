@@ -38,6 +38,8 @@ export interface Task {
   source_task_ids?: string[]; // directly related tasks inherited as read-only context
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
+  /** 仅创建任务响应带：授权范围预检的提示（DNS 失败/网段近似等），不阻止创建。 */
+  warnings?: string[];
   coverage_enabled?: boolean; // 资产覆盖度功能开关(创建时定,默认开)；false=不计算/不展示覆盖度
 }
 
@@ -1613,4 +1615,112 @@ export interface InterceptExecution {
   session: string;
   seq: number;
   items: Activity[];
+}
+
+// ---- 授权范围（RoE / scope）----
+// 语义见 docs/scope-design.md；接口见 /api/scope*（server/scope_api.go）。
+// 注意：与「资产范围/覆盖度」的 task scope（TaskScopeRow）不是同一个概念。
+
+/** 策略模式：off=关闭（仍拒云元数据/非法目标）、lab=仅放行私网靶场、authorized=白名单。 */
+export type ScopeMode = "off" | "lab" | "authorized";
+
+/** 一条范围规则；type∈{cidr,ip,domain,port} 决定 value 的语法。 */
+export interface ScopeRule {
+  type: string;
+  value: string;
+  note?: string;
+}
+
+/** 执行层限流参数；本页只展示，0=不限制。 */
+export interface ScopeBudget {
+  max_requests_per_target: number;
+  max_concurrent_per_target: number;
+  max_duration_seconds: number;
+}
+
+/** 策略生效时间窗口（RFC3339，闭区间）；null=不限制。 */
+export interface ScopeWindow {
+  start: string;
+  end: string;
+}
+
+/** 一份完整的授权范围策略（GET /api/scope 的 policy、PUT 的 policy 字段）。 */
+export interface ScopePolicy {
+  version: number;
+  mode: ScopeMode;
+  allow: ScopeRule[];
+  deny: ScopeRule[];
+  budget: ScopeBudget;
+  window: ScopeWindow | null;
+}
+
+/** 进程累计判定计数（GET /api/scope 的 stats）。 */
+export interface ScopeStats {
+  allow: number;
+  deny: number;
+}
+
+/** GET /api/scope：当前策略 + 进程状态。disabled=true 表示以 -scope-mode off 启动（运行期只读）。 */
+export interface ScopeState {
+  mode: ScopeMode;
+  digest: string;
+  policy: ScopePolicy;
+  stats: ScopeStats;
+  path: string;
+  disabled: boolean;
+}
+
+/** 审计层级：guard=工具审批、proxy=记录代理、http=直连 HTTP 预检/拨号、preflight=只判定。 */
+export type ScopeLayer = "guard" | "proxy" | "http" | "preflight";
+
+/** GET /api/scope/audit 的一条记录（字段与后端 scope.Entry 一致）。 */
+export interface ScopeAuditEntry {
+  ts: string;
+  task_id?: string;
+  agent?: string;
+  layer: ScopeLayer | string;
+  tool?: string;
+  method?: string;
+  target?: string;
+  decision: "allow" | "deny";
+  code?: string;
+  reason?: string;
+  policy_digest?: string;
+}
+
+/** GET /api/scope/audit：entries 最多 limit 条；total/allow/deny 是扫描窗口内命中过滤的计数。 */
+export interface ScopeAuditPage {
+  entries: ScopeAuditEntry[];
+  total: number;
+  allow: number;
+  deny: number;
+}
+
+/** POST /api/scope/check：只判定不发请求；target.ips 是解析结果（未解析时为空）。 */
+export interface ScopeCheckResult {
+  allow: boolean;
+  code: string;
+  reason: string;
+  digest: string;
+  target: { host: string; port: number; ips: string[] };
+}
+
+/** POST /api/scope/validate：与当前策略不同时返回的摘要差异。 */
+export interface ScopePolicyDiff {
+  changed: boolean;
+  mode_from: string;
+  mode_to: string;
+  allow_from: number;
+  allow_to: number;
+  deny_from: number;
+  deny_to: number;
+  budget_changed: boolean;
+  window_changed: boolean;
+}
+
+/** POST /api/scope/validate：只校验不写盘。 */
+export interface ScopeValidateResult {
+  ok: boolean;
+  digest: string;
+  diff?: ScopePolicyDiff;
 }

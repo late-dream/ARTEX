@@ -3086,6 +3086,8 @@ function CreateTaskSheet({
   const [seedFirstIntent, setSeedFirstIntent] = React.useState(false); // 创建时下发种子意图,worker 免等首轮 planner 直接开跑;默认关闭,走标准先规划再执行
   const [coverageEnabled, setCoverageEnabled] = React.useState(true); // 资产覆盖度功能;默认开。关闭=不计算/展示覆盖度、不累积范围、隐藏范围类工具(company 关联不受影响)
   const [interceptRules, setInterceptRules] = React.useState<AssetInterceptRuleInput[]>([]); // 任务级资产拦截规则(仅本任务生效,不进全局表)
+  // 授权范围预检目标（可选，每行一个 URL/IP/域名/host:port）：只用于创建前提示，不参与执行。
+  const [preflightTargets, setPreflightTargets] = React.useState("");
   // 方式1 文件上传:建任务前把文件暂存到 drafts/<draftId>/uploads/,拿回绝对路径追加进描述。
   const [uploading, setUploading] = React.useState(false);
   const [uploadCount, setUploadCount] = React.useState(0);
@@ -3140,7 +3142,12 @@ function CreateTaskSheet({
     try {
       const timeoutSec = Math.max(0, Math.floor(Number(timeoutMin) || 0)) * 60;
       const heartbeatSec = Math.max(10, Math.floor(Number(heartbeatMin) || 10)) * 60; // 下限 10min，与后端归一一致
-      await api.createTask({
+      // 预检目标按换行/逗号/分号/空白切分；空输入=不发 targets，后端完全跳过预检。
+      const targets = preflightTargets
+        .split(/[\n,，;；\s]+/)
+        .map((item) => item.trim())
+        .filter((item) => item !== "");
+      const created = await api.createTask({
         name: name.trim(),
         categoryId: categoryID,
         description: description.trim(),
@@ -3155,8 +3162,13 @@ function CreateTaskSheet({
         interceptRules: interceptRules
           .map((r) => ({ ...r, pattern: r.pattern.trim() }))
           .filter((r) => r.pattern !== ""),
+        targets,
       });
-      toast.success("任务已创建");
+      if (created.warnings && created.warnings.length > 0) {
+        toast.warning(`任务已创建，但授权范围预检有提示：${created.warnings.join("；")}`, { duration: 15000 });
+      } else {
+        toast.success("任务已创建");
+      }
       setName("");
       setCategoryID(undefined);
       setDescription("");
@@ -3170,6 +3182,7 @@ function CreateTaskSheet({
       setSeedFirstIntent(false);
       setCoverageEnabled(true);
       setInterceptRules([]);
+      setPreflightTargets("");
       setUploadCount(0);
       draftIdRef.current = "";
       setOpen(false);
@@ -3282,6 +3295,20 @@ function CreateTaskSheet({
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
               />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="preflight-targets">授权范围预检目标（可选）</Label>
+              <Textarea
+                id="preflight-targets"
+                className="min-h-20 font-mono text-sm"
+                placeholder={"每行一个 URL / IP / 域名（可带端口）\n例如：http://vulnlab:3000\n10.0.0.5"}
+                value={preflightTargets}
+                onChange={(e) => setPreflightTargets(e.target.value)}
+              />
+              <p className="text-muted-foreground text-xs">
+                仅用于创建前的提示性预检：出现明确越界目标会拒绝创建（错误里带 host 与 code）；DNS
+                解析失败只提示、不阻止。不会加入任务范围，也不会改变 Agent 的探索目标；仅在授权范围 mode≠off 时生效。
+              </p>
             </div>
             <Field>
               <FieldLabel htmlFor="source-tasks">关联任务</FieldLabel>
