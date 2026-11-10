@@ -131,26 +131,36 @@ JSON 键用下划线，Go 字段用小驼峰。**未知字段一律报错**：�
 
 ## 8. 已知限制
 
-- **IDNA 与重绑定**：非 ASCII 域名按原文比较，可能不命中，调用方应先转 ASCII（否则按未命中处理，fail-closed 而非放行）；本层信任传入的 `ips`，解析与连接可能不一致，拨号层/代理必须按实际 `ip:port` 二次校验。domain 值只做结构校验（非空、无空格/Tab、无空标签），不校验字符集/IDNA，也不拒绝 IP 字面量；IP 请用 `ip`/`cidr` 类型。
-- **Budget 未计数**：字段只承载、不读取；限流由执行层消费，本层结论里不会出现 `deny_budget`。
-- **规则是扁平 OR**：规则之间没有 AND，所以 `port` 规则被限制为只出现在 deny（allow 中出现即 Validate 报错，否则等于放行全网该端口）。
-- **判定粒度与写法**：只看 host/port，路径、方法、请求头不参与（"范围允许"不等于"该路径合法"）；`*.` 匹配多级，不要按 TLS 证书的单级通配理解；`192.0.2.1-192.0.2.9` 这类 IP 范围需写成 CIDR，只有端口支持 `起-止`；在策略语义内，元数据是 `off` 仍拒绝的例外；目标/策略非法仍会拒绝。
-- **单次判定约 1–2µs**：规则在每次 `Evaluate` 时重新编译、不做缓存，5 条规则的策略实测约 1.3–1.7µs（随机器与负载变化）；工具调用路径可忽略，若将来需要高频判定再加预编译 `Evaluator`。
+> 状态更新（第 3–4 周）：第 2 周列出的限制里，**DNS 重绑定**与**代理层判定/连接不一致**已在接入层解决（直连拨号 pin、代理上游 pin）；其余为决策层有意保留的语义或尚未实现的能力，逐条标注如下。
+
+- **DNS 重绑定（部分解决）**：直连 HTTP 工具预检后把解析结果 pin 进请求 ctx，拨号层只连 pin 的 IP（`server/scoped_dialer.go`）；记录代理在 `Requestheaders` 判定后把 IP 写入 pin 表，上游经进程内 pin 代理只连这些 IP（`traffic/pinproxy.go`），判定与连接使用同一组地址。**仍存在**：全局出口为 socks5 时无法改写 CONNECT 目标，回退为库原生拨号并告警；工具层与网络层各自解析一次（权威判定在网络层，工具层拦截只是早期提示）；IDNA 未做 ASCII 转换，非 ASCII 域名按原文比较，可能不命中（fail-closed 而非放行）；本层仍信任调用方传入的 `ips`，不做任何解析。
+- **MITM 失败后的透传（仍存在）**：go-mitmproxy 对"代理自身/协议原因"失败的 host 改为透明隧道，隧道内的请求不再经过 addon，因此没有逐请求的 scope 判定与流量记录；scope deny 的 CONNECT 会强制重新 MITM（拒绝优先于透传名单），但透传中的目标无法逐请求复核（详见 [safety.md](safety.md) R2）。
+- **Budget 未计数（仍存在）**：字段只承载、不读取；限流由执行层消费，本层结论里不会出现 `deny_budget`。第 4 周仍未把预算接入执行层。
+- **规则是扁平 OR（仍存在）**：规则之间没有 AND，所以 `port` 规则被限制为只出现在 deny（allow 中出现即 Validate 报错，否则等于放行全网该端口）。
+- **判定粒度与写法（仍存在）**：只看 host/port，路径、方法、请求头不参与（"范围允许"不等于"该路径合法"）；`*.` 匹配多级，不要按 TLS 证书的单级通配理解；`192.0.2.1-192.0.2.9` 这类 IP 范围需写成 CIDR，只有端口支持 `起-止`；在策略语义内，元数据是 `off` 仍拒绝的例外；目标/策略非法仍会拒绝。
+- **单次判定约 1–2µs（仍存在/未变）**：规则在每次 `Evaluate` 时重新编译、不做缓存，5 条规则的策略实测约 1.3–1.7µs（随机器与负载变化）；工具调用路径可忽略，若将来需要高频判定再加预编译 `Evaluator`。接入层的 DNS 缓存/超时与 pin 不改变本层耗时。
 
 ## 9. 与接入层的接口
 
 - **依赖方向**：接入层 → 本层。本包只 import 标准库、不引入第三方依赖，也不反向引用业务包，既能单独测试也不会成环。
 - **工具审批（guard 的 PreToolUse）**：`TargetFromURL`/`TargetFromHostPort` → 带 2s 超时解析并回填 `ips` → `EvaluateAt(now)`；拒绝时走既有 block 语义并 `Append(layer="guard")`，放行后继续既有审批规则——scope 与审批是**串联**，不是二选一。IP 字面量 Host 必须由调用方回填其自身 `ips`，否则 cidr/ip 规则（含 deny）不生效、lab 默认仍按私网字面量放行；`TargetFromURL` 在无 scheme 时按 http 解析、未知 scheme 不补端口，非法目标统一由决策层判 `deny_invalid_target`。
 - **记录代理（traffic）与 HTTP 直连**：同一流程。代理拒绝时合成 403 且不转发；直连在请求前预检（快速失败、错误可读），预检把解析结果 pin 进 ctx，拨号层**只连 pin 的 IP**（不再二次解析）并按 host+`ip:port` 再判定；进程环境 `HTTP(S)_PROXY` / `spec.proxy` 路径只有预检（连接的是代理，由代理层强制）。拒绝分别记 `layer="proxy"`、`layer="http"`（只记 deny；http 条目含 tool/method/task_id/agent/digest，target 由 Recorder 脱敏）。
-- **HTTP API**（`server/scope_api.go`）：策略只存文件、不写数据库；请求路径不加锁；四个端点都由全局 `cors(requireAuth(...))` 包住（未登录 401），错误统一 `{"error":"..."}`。**与资产侧区分**：`GET /api/tasks/{id}/scope`、`POST /api/companies/{id}/scope` 管的是「资产范围/覆盖度」；本组接口管的是「授权范围（RoE）」，不要混用。
+- **HTTP API**（`server/scope_api.go`）：策略只存文件、不写数据库；请求路径不加锁；全部端点都由全局 `cors(requireAuth(...))` 包住（未登录 401），错误统一 `{"error":"..."}`。**与资产侧区分**：`GET /api/tasks/{id}/scope`、`POST /api/companies/{id}/scope` 管的是「资产范围/覆盖度」；本组接口管的是「授权范围（RoE）」，不要混用。
   | 方法 / 路径 | 作用 | 成功响应 |
   | --- | --- | --- |
-  | `GET /api/scope` | 当前策略、digest、审计计数、策略文件路径 | `{mode, digest, policy, stats:{allow,deny}, path}` |
-  | `PUT /api/scope` | body `{"policy":{...}}`：`ParsePolicy`（Normalize+Validate）→ 原子写文件 → 热替换；digest 不变时不写盘 | `{digest, mode, changed}` |
-  | `GET /api/scope/audit?limit=50` | 最近审计条目（新→旧；limit 1..2000） | `[Entry...]` |
+  | `GET /api/scope` | 当前策略、digest、审计计数、策略文件路径、是否处于应急停止只读态 | `{mode, digest, policy, stats:{allow,deny}, path, disabled}` |
+  | `PUT /api/scope` | body `{"policy":{...}}`：`ParsePolicy`（Normalize+Validate）→ 原子写文件 → 热替换；digest 不变时不写盘；显式 `-scope-mode off` 的进程返回 409 且不写盘 | `{digest, mode, changed}` |
+  | `GET /api/scope/audit` | 最近审计条目（新→旧）；query：`limit`（默认 200，1..1000）、`decision=allow\|deny`、`layer=guard\|proxy\|http\|preflight` | `{entries, total, allow, deny}` |
   | `POST /api/scope/check` | body `{"url":...}` 或 `{"host":...,"port":...}`：只判定 | `{allow, code, reason, digest, target:{host,port,ips}}` |
+  | `POST /api/scope/validate` | body 为策略 JSON 本身：只 `ParsePolicy`（Normalize+Validate），不写文件、不换指针、不写审计 | `{ok:true, digest, diff?}`（与当前策略不同时给 diff 摘要） |
+  | `GET /api/scope/preset/lab` | 返回 `DefaultLabPolicy()`，供页面"恢复默认 lab 策略"预填编辑器 | Policy JSON |
   - `check` 会解析域名（2s 预算，仅为判定回填 `ips`），但**不发目标请求、不写审计、不计数**；`url` 与 `host+port` 只能二选一。`lab` 下未解析域名的结果仍是 `deny_ip_mismatch`（fail-closed）。
+  - audit 的过滤在 Handler 层对 `Recorder.Recent(limit*2)` 做（环形缓冲 2000 条，本周不做游标分页）；`total` 是扫描窗口内命中过滤条件的条数（可能大于 `entries` 长度），`allow`/`deny` 是命中条目的判定计数，不是进程累计值（累计值在 `GET /api/scope` 的 `stats`）。
+  - `validate` 的 body 是策略 JSON 本身（不包 `{"policy":...}`），只解析/归一/校验：用于页面保存前预检，不落盘、不换 Runtime 指针、不写审计；非法输入返回 400 且带字段定位。`preset/lab` 只读无副作用。
   - PUT 的顺序是「先解析校验 → 再原子写文件（同目录临时文件 + rename）→ 最后换 Runtime 指针」：非法策略/半截 JSON/未知字段返回 400，内存与文件都保持旧版；策略正文可能含客户域名，**永不进日志**（只记 digest/mode），也从不写数据库。
+  - 应急停止（显式 `-scope-mode off` 启动）：该进程不加载策略文件、不生成默认策略，`PUT /api/scope` 返回 409（`ErrScopeDisabled`）且不写盘，`GET /api/scope` 返回 `disabled:true`；`check`/`audit` 仍可用（只读诊断）。它是**单向**的：重启去掉 flag 即恢复原策略文件，不存在"保存一下就把拦截重新打开"的路径。
+  - 默认策略生成（`cmd/artex`）：只在 `-scope-mode lab` 且策略文件不存在时写一份默认 lab 策略；`authorized` 不生成文件——空 authorized 策略即"默认拒绝"，生成 lab 策略反而会把用户显式选择的严格模式降级。
+  - 任务创建预检（`POST /api/tasks` 的可选 `targets` 字段）：只判请求里显式列出的 URL / IP / 域名 / host:port，**不扫描** description/goal 自由文本；判定复用本节的 `check` 链路。`mode=off` 或策略未加载直接跳过；DNS 解析失败、格式不支持、网段近似只回 `warnings`，不阻止创建；明确越界返回 400 并在错误里列出 host 与 code，同时写一条 `layer="preflight"` 的 deny 审计（allow、格式不支持、DNS 失败不写）。CIDR 按掩码后起始地址、未写端口按 http/80 近似判定。`targets` 不参与执行，也不改变 Agent 的探索目标。
   - 热更新：`Runtime` 对象本身不变，内部策略指针 `atomic.Pointer` 换版；工具层/代理层/HTTP 层共享同一实例，**不遍历任务、不推送**（任务创建与遍历无同步，推送必然漏掉新建任务）。`Runtime.Evaluate` 返回 `(Decision, digest)`，判定与审计必须取同一次快照（§7）。
   - 示例（仅本机；`TOKEN` 为登录后的 JWT）：
     ```bash
@@ -158,11 +168,15 @@ JSON 键用下划线，Go 字段用小驼峰。**未知字段一律报错**：�
     curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X PUT \
       http://127.0.0.1:8787/api/scope \
       -d '{"policy":{"version":1,"mode":"lab","allow":[{"type":"cidr","value":"127.0.0.0/8"}]}}'
-    curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8787/api/scope/audit?limit=20'
+    curl -s -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8787/api/scope/audit?limit=20&decision=deny&layer=proxy'
     curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST \
       http://127.0.0.1:8787/api/scope/check -d '{"host":"127.0.0.1","port":8080}'
+    curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST \
+      http://127.0.0.1:8787/api/scope/validate \
+      -d '{"version":1,"mode":"lab","allow":[{"type":"cidr","value":"127.0.0.0/8"}]}'
+    curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/api/scope/preset/lab
     ```
-  - UI 本轮不做：只提供 API；编辑 JSON 的界面后续再加。
+  - UI（第 4 周）：`/system/scope` 页面提供当前状态（mode/digest/统计/策略路径）、策略 JSON 编辑 + 校验 + 保存确认 + 恢复默认 lab、快速 check、审计表格（decision/layer 过滤，可选 10s 自动刷新）；全局 LAB/AUTHORIZED 横幅在布局顶部提示当前模式。页面只调用本节 API，不引入额外后端能力。
 
 ## 10. 待定语义
 

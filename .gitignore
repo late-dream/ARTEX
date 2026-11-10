@@ -31,6 +31,9 @@ web/next-env.d.ts
 !/docs/eval.md
 !/docs/upstream.md
 !/docs/scope-design.md
+# README 使用的两张页面截图（docs/ 其余仍忽略；第 6 周统一评审 public docs 范围）
+!/docs/images/
+!/docs/images/*.png
 
 # os
 .DS_Store

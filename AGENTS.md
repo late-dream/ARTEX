@@ -81,11 +81,16 @@ docker rm -f artex-pg-test   # 用完清理
 ```
 注意：`go test` 的 CWD 是各包目录，仓库根的 `config.json` 不会被读到，连库统一用 `ARTEX_PG_DSN`。
 
-授权范围（scope）运行时配置（进程级；相对路径按数据目录解析；策略正文永不进日志，加载失败只记脱敏后的错误）：
-- `ARTEX_SCOPE_POLICY`（默认 `<data>/scope-policy.json`）；文件存在时文件里的 `mode` 优先于 env
+授权范围（scope）运行时配置（进程级；策略正文永不进日志，加载失败只记脱敏后的错误）：
+- 启动 flag：`-scope-mode` / `-scope-policy` / `-scope-audit`；优先级 flag > env > 缺省。flag 的相对路径按 CWD 解析，env 的相对路径按数据目录；显式 `-scope-mode off` 是应急停止——跳过策略加载、不生成默认策略、运行期 `PUT /api/scope` 返回 409（文件不动，重启去掉 flag 恢复）。默认 lab 策略只在 `lab` 且文件不存在时生成；`authorized` 不写文件（空策略=默认拒绝，避免把严格模式降级成 lab）
+- `ARTEX_SCOPE_POLICY`（默认 `<data>/scope-policy.json`）；文件存在时文件里的 `mode` 优先于 env/flag（不一致时启动日志提示）
 - `ARTEX_SCOPE_AUDIT`（默认 `<data>/scope-audit.jsonl`）
 - `ARTEX_SCOPE_MODE`（默认 `off`；只在策略文件不存在时决定空策略的模式）
 - `ARTEX_SCOPE_AUDIT_MAX_BYTES`（默认 64 MiB；到上限轮转为 `<path>.1` 单份备份，写 `0` 关闭轮转）
+- `ARTEX_SCOPE_DISABLE`：内部交接变量（仅 `cmd/artex` 显式 off 时置位），不要手工设置
+- 本地可执行能力准入（R4）：Agent 通过平台工具创建 MCP stdio / 自定义 `command`、`script` 工具默认拒绝，需 `ARTEX_ALLOW_AGENT_LOCAL_EXEC=1`；`ARTEX_MCP_STDIO_ALLOWLIST`（逗号分隔命令名/绝对路径）对保存与 MCP 连接启动同时生效（`server/localexec_policy.go`、`docs/safety.md` §3.4）
+- 容器出站收口最小版：`deploy/lab/egress-firewall.sh`（Linux root + iptables；Docker Desktop 不适用）
+- 任务创建 `targets` 预检：越界返回 400 并写 `layer=preflight` 审计（allow/跳过不写），DNS 失败仅 warning；`targets` 不参与执行（`server/scope_preflight.go`）
 策略加载失败按 `off` 运行、不阻止启动。`NewManager` 会常开审计文件句柄——见「陷阱」13。
 
 ## 代码约定
@@ -109,14 +114,14 @@ docker rm -f artex-pg-test   # 用完清理
 - 需要 PG 的测试：`db`/`agent`/`evidence` 用 `t.Skipf`，`server` 无 DSN 会直接失败；`db`/`agent`/`server`/`evidence`/`llmrec` 的 `TestMain` 用 `pg_advisory_lock(7337741002)` 串行化共享库，别删；新包操作 PG 时照抄 `db/testmain_test.go`。**锁必须早于 `db.Open`**：`db.Open` 每次都会重跑 `schema.sql`，DDL 落在锁外会和并行包的读写抢表锁，偶发 `deadlock detected (40P01)`。
 - 测试共享真实库并自行清理，不要依赖执行顺序。
 - 关闭 `*db.DB` 用 `t.Cleanup(func() { d.Close() })`，不要 `defer d.Close()`：`defer` 在测试函数返回时先跑、早于所有 `t.Cleanup`，删行的清理就打在已关闭的连接上、错误被静默丢弃，固定名数据（如 `llm_profiles` 的 `t-pool-*`）会永久残留，同一个库跑第二轮直接撞唯一键。注意 `go test ./db/` + `go test ./...` 就是同一库跑两轮，本地复现前先重建一次性测试库。
-- Windows 已有失败（动手前先跑一遍记录基线）：`evidence` 的目录 fsync 报 `sync ...: Access is denied`，并连带 `server` 的 finding-traffic 用例失败；`TestSkillRelPath` 期望 `/` 但 Windows 返回 `\`。除非改动就在对应链路（evidence / traffic 证据绑定 / skill 路径），否则不要顺手修，也不要把它算作回归。
-- 前端另有少量 `node:test` `.mjs`（`web/src/lib/*.test.mjs`），未接入 npm/CI；改对应模块时手动跑。
+- Windows 已有失败（动手前先跑一遍记录基线）：`evidence` 的目录 fsync 报 `sync ...: Access is denied`，并连带 `server` 的 finding-traffic 用例失败；`TestSkillRelPath` 期望 `/` 但 Windows 返回 `\`。除非改动就在对应链路（evidence / traffic 证据绑定 / skill 路径），否则不要顺手修，也不要把它算作回归。`gofmt -l` 同理：CRLF 检出会把本次改动的 CRLF 文件（如 `server/dto.go`）报为未格式化，勿为此整文件重写行尾。
+- 前端另有少量 `node:test` `.mjs`（`web/src/lib/*.test.mjs`），未接入 npm/CI；改对应模块时手动跑。Biome 基线本身非零，且 `format` 诊断随 CRLF/LF 检出变化（Windows CRLF 检出更多）；判据是改动文件无新增 error，别拿工作树数字当基线。
 
 ## 陷阱（会静默出错或破坏启动）
 
 1. 生成物不要手改：`server/webui/dist`、`web/out`、`web/src/lib/preferences/theme.ts` 的 `generated:themePresets` 块、`web/src/components/ui`（shadcn vendored，Biome 已排除）。theme 块由 `npm run generate:presets` 生成，`web/.husky/pre-commit` 会重生成并 `git add`。
 2. `db/schema.sql` 每次启动重跑：新增 DDL 必须幂等（`IF NOT EXISTS` / `OR REPLACE`），否则所有实例启动失败。
-3. `docs/` 大部分仍被 `.gitignore` 忽略，只放行面向使用者的文档（`architecture.md` / `safety.md` / `eval.md` / `upstream.md` / `scope-design.md`）并跟踪 `docs/漏洞流量证据.md`；周计划/周报/设计稿只留本地。代码注释里的 `docs/§x` 多半不在仓库里——别去找，也别改这些引用。
+3. `docs/` 大部分仍被 `.gitignore` 忽略，只放行面向使用者的文档（`architecture.md` / `safety.md` / `eval.md` / `upstream.md` / `scope-design.md`）并跟踪 `docs/漏洞流量证据.md`；`docs/images/` 只放行 README 用的 `*.png`；周计划/周报/设计稿只留本地。代码注释里的 `docs/§x` 多半不在仓库里——别去找，也别改这些引用。
 4. 版本号来自 `-ldflags -X main.version`（`build.sh` 用 `git describe` 并去掉 `v` 前缀）；`web/package.json` 的版本与产品版本无关。
 5. `jwt.key` 在可执行文件旁（不是 `data/`）；`data/` 是运行态（流量 SQLite、CA 私钥、上传、transcript）。两者都被 `.gitignore` 忽略：永不提交、不要删除。
 6. 前端是 `output: "export"` 静态导出，没有 Node 运行时：不要引入 server actions、依赖请求的 Route Handler、`next/image` 优化等动态特性；要后端能力就调 `/api`。
