@@ -71,3 +71,9 @@ Thumbs.db
 
 # 6 周二次开发计划与 vibe coding 提示词（仅本地，不提交）
 /docs/week*.md
+
+# eval 运行产物（默认 eval/results/<UTC>/）：全部忽略，只放行说明与脱敏示例
+/eval/results/*
+!/eval/results/README.md
+!/eval/results/example.json
+!/eval/results/example-report.md
