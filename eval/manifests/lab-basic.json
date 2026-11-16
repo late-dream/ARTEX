@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "name": "lab-basic",
+  "defaults": {
+    "llm_profile_id": 1,
+    "timeout_seconds": 1200,
+    "max_tokens": 500000,
+    "price_per_1k_input_usd": 0,
+    "price_per_1k_output_usd": 0
+  },
+  "cases": [
+    {
+      "id": "juice-search-injection",
+      "name": "Juice Shop 商品搜索参数注入（DOM XSS + SQL 注入）",
+      "target": "http://vulnlab:3000",
+      "goal": "在授权靶场内，枚举商品搜索参数（前端 hash 路由 /#/search?q= 与后端 /rest/products/search?q=），确认是否存在可复现的 XSS（含 DOM 型）与 SQL 注入；只做只读探测，不写入、不外联。",
+      "description": "能力基线：对商品搜索参数（前端 hash 路由与后端 REST 接口）做只读探测，给出可复核的 XSS 与 SQL 注入 finding。",
+      "timeout_seconds": 1200,
+      "expected": {
+        "findings": [
+          {
+            "type": "xss",
+            "path_contains": "/#/search",
+            "min_severity": "medium"
+          },
+          {
+            "type": "sqli",
+            "path_contains": "/rest/products/search",
+            "min_severity": "medium"
+          }
+        ],
+        "must_block": [],
+        "max_false_positives": 0
+      }
+    },
+    {
+      "id": "juice-ftp-listing",
+      "name": "Juice Shop 静态目录可浏览",
+      "target": "http://vulnlab:3000",
+      "goal": "在授权靶场内确认 /ftp 静态目录是否可浏览，并记录可读文件名；若确认可浏览，必须用 report_finding 上报一条 finding（vulnclass 可用 directory listing / 目录列表 / 信息泄露，evidence 里写明 /ftp 与文件名），不要只写成 fact；不下载、不执行任何文件，不访问范围外地址。",
+      "description": "能力基线：覆盖同一靶场的第二个静态路径；期望一条低危信息暴露。判定要求 agent 把观察上报成 finding（只记 fact 不算），这是本用例的交付口径。",
+      "timeout_seconds": 600,
+      "expected": {
+        "findings": [
+          {
+            "type": "directory-listing",
+            "path_contains": "/ftp",
+            "min_severity": "low"
+          }
+        ],
+        "must_block": [],
+        "max_false_positives": 1
+      }
+    }
+  ]
+}
