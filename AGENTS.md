@@ -20,6 +20,7 @@ ARTEX 是「LLM 多 agent 驱动的自主渗透测试系统」：一个 Go 后�
 | `notify` / `report` / `evidence` | 漏洞通知渠道、Markdown 报告、证据快照 |
 | `llmpool` / `llmrec` / `mcphttp` | LLM 故障转移、请求录制、远程 MCP 客户端 |
 | `sidequestion` / `selfupdate` | `/btw` 旁问；GitHub Release 一键更新协议 |
+| `eval` / `cmd/cordon-eval` | 评测 harness：manifest 校验 + 串行 runner + 评分 + `results.json`/`report.md`；只在本地 lab 跑，结果目录默认被 ignore |
 | `skills` | 运行时 skill 目录（SKILL.md + 可选 scripts），支持按功能分文件夹：`skills/<分类>/<名称>/SKILL.md`；随发布包与二进制一起分发 |
 | `web` | Next.js 16 App Router + shadcn/radix + Biome 前端 |
 
@@ -72,9 +73,7 @@ go run ./cmd/artex    # 只起后端；不带 -tags embedui 时前端返回 404
 
 一次性测试库（仅本机、仅测试；测试会 DELETE 共享表，绝不要指向任何真实部署库）：
 ```bash
-docker run -d --rm --name artex-pg-test -e POSTGRES_PASSWORD=artex \
-  -e POSTGRES_USER=artex -e POSTGRES_DB=artex \
-  -p 127.0.0.1:5432:5432 postgres:16-alpine
+docker run -d --rm --name artex-pg-test -e POSTGRES_PASSWORD=artex -e POSTGRES_USER=artex -e POSTGRES_DB=artex -p 127.0.0.1:5432:5432 postgres:16-alpine
 export ARTEX_PG_DSN='postgres://artex:artex@127.0.0.1:5432/artex?sslmode=disable'  # PowerShell: $env:ARTEX_PG_DSN='...'
 go test ./... -count=1
 docker rm -f artex-pg-test   # 用完清理
@@ -90,7 +89,7 @@ docker rm -f artex-pg-test   # 用完清理
 - `ARTEX_SCOPE_DISABLE`：内部交接变量（仅 `cmd/artex` 显式 off 时置位），不要手工设置
 - 本地可执行能力准入（R4）：Agent 通过平台工具创建 MCP stdio / 自定义 `command`、`script` 工具默认拒绝，需 `ARTEX_ALLOW_AGENT_LOCAL_EXEC=1`；`ARTEX_MCP_STDIO_ALLOWLIST`（逗号分隔命令名/绝对路径）对保存与 MCP 连接启动同时生效（`server/localexec_policy.go`、`docs/safety.md` §3.4）
 - 容器出站收口最小版：`deploy/lab/egress-firewall.sh`（Linux root + iptables；Docker Desktop 不适用）
-- 任务创建 `targets` 预检：越界返回 400 并写 `layer=preflight` 审计（allow/跳过不写），DNS 失败仅 warning；`targets` 不参与执行（`server/scope_preflight.go`）
+- 任务创建 `targets` 预检：越界返回 400 并写 `layer=preflight` 审计（allow/跳过不写），DNS 失败仅 warning；`targets` 不参与执行（`server/scope_preflight.go`）——评测 runner 必须把 target 写进 goal，否则 agent 没有被测主机（`eval.TaskGoal`）
 策略加载失败按 `off` 运行、不阻止启动。`NewManager` 会常开审计文件句柄——见「陷阱」13。
 
 ## 代码约定
@@ -116,6 +115,7 @@ docker rm -f artex-pg-test   # 用完清理
 - 关闭 `*db.DB` 用 `t.Cleanup(func() { d.Close() })`，不要 `defer d.Close()`：`defer` 在测试函数返回时先跑、早于所有 `t.Cleanup`，删行的清理就打在已关闭的连接上、错误被静默丢弃，固定名数据（如 `llm_profiles` 的 `t-pool-*`）会永久残留，同一个库跑第二轮直接撞唯一键。注意 `go test ./db/` + `go test ./...` 就是同一库跑两轮，本地复现前先重建一次性测试库。
 - Windows 已有失败（动手前先跑一遍记录基线）：`evidence` 的目录 fsync 报 `sync ...: Access is denied`，并连带 `server` 的 finding-traffic 用例失败；`TestSkillRelPath` 期望 `/` 但 Windows 返回 `\`。除非改动就在对应链路（evidence / traffic 证据绑定 / skill 路径），否则不要顺手修，也不要把它算作回归。`gofmt -l` 同理：CRLF 检出会把本次改动的 CRLF 文件（如 `server/dto.go`）报为未格式化，勿为此整文件重写行尾。
 - 前端另有少量 `node:test` `.mjs`（`web/src/lib/*.test.mjs`），未接入 npm/CI；改对应模块时手动跑。Biome 基线本身非零，且 `format` 诊断随 CRLF/LF 检出变化（Windows CRLF 检出更多）；判据是改动文件无新增 error，别拿工作树数字当基线。
+- 评测 harness 不依赖靶场：`go test ./eval/... ./cmd/cordon-eval -count=1 -race`（fake client + httptest）。真实跑 `go run ./cmd/cordon-eval -manifest eval/manifests/<set>.json` 要 lab 起来、scope `mode=lab` 和 `ARTEX_ADMIN_PASSWORD`；每份 manifest 实跑 ≤2 次（单次 ~2–7 分钟、~1M token）。
 
 ## 陷阱（会静默出错或破坏启动）
 
@@ -131,7 +131,7 @@ docker rm -f artex-pg-test   # 用完清理
 10. 启动没有默认 DSN：用 `ARTEX_PG_DSN` 或 `config.json`。复制 `config.example.json` 后必须改 `database`（示例端口 5433、密码为空）和 `skill_dir`（示例是 `/opt/artex/skills`），照抄会启动失败或写错路径。
 11. 内置工具/提示词的 seed 是 first-insert-only（`db/tools.go` 的 `SeedTool`、`db/config.go` 的 `SeedPromptIfEmpty`）：改代码默认值不会更新已有库，要写一次性迁移（改默认描述/schema 用 `RefreshToolDefaults`，改默认绑定用 `RemoveAgentFromTool`；`UpsertToolForce` 是重置、会覆盖用户编辑；提示词侧参考 `server/orchestration.go` 带 settings flag 的 reseed 逻辑），或接受只对新库生效。
 12. `dev.sh`/README 写的前端 `:5173` 并没有真正设置：`web/package.json` 的 `dev` 只有 `next dev`，未设 `PORT`，实际默认 3000；以启动输出为准，要固定端口用 `PORT=5173 npm run dev`。
-13. `NewManager` 会在数据目录常开 `scope-audit.jsonl` 句柄（审计 sink）。Windows 不允许 unlink 打开中的文件：任何「建了 Manager 不 Close」的测试/工具都会让 `t.TempDir()` 的 RemoveAll 报 `The process cannot access the file ...`。测试里用 `t.Cleanup(func() { _ = m.Close() })`，并且要注册在 `t.TempDir()` 之后（LIFO 才能先关句柄再删目录）。
+13. `NewManager` 会在数据目录常开 `scope-audit.jsonl` 句柄（审计 sink）。Windows 不允许 unlink 打开中的文件：任何「建了 Manager 不 Close」的测试/工具都会让 `t.TempDir()` 的 RemoveAll 报 `The process cannot access the file ...`。测试里用 `t.Cleanup(func() { _ = m.Close() })`，且要注册在 `t.TempDir()` 之后（LIFO 才能先关句柄再删目录）。
 
 ## 安全与合规（硬边界）
 
