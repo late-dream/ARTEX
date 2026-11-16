@@ -45,7 +45,19 @@ flowchart TB
   API --> UPD
 ```
 
-> TODO(week4)：补部署形态（单二进制 / Docker / 反向代理）与端口表（8787 API+UI、8788 流量代理、5432 PostgreSQL）。
+### 部署形态与端口
+
+| 形态 | 说明 |
+| --- | --- |
+| 单二进制 | `CGO_ENABLED=0 go build -tags embedui`；Next.js 静态导出经 `go:embed` 内嵌，一个进程同时提供 UI 与 API |
+| Docker / compose | `docker-compose.yml`（生产）与 `docker-compose.lab.yml`（本地隔离靶场，项目名 `artex-lab`） |
+| 反向代理 | 部署在 artex 前面时只需转发 8787；SSE 走同端口长连接，代理需关闭响应缓冲 |
+
+| 端口 | 用途 | 绑定 |
+| --- | --- | --- |
+| 8787 | 前端 + JSON API + SSE | 默认 `127.0.0.1:8787`（lab compose 显式只映射回环） |
+| 8788 | MITM 流量录制代理 | 默认 `127.0.0.1:8788` |
+| 5432 | PostgreSQL | 只在内网/labnet；compose 不对宿主暴露 |
 
 ## 2. scope 安全层（Policy / Recorder 与三层强制点）
 
@@ -116,7 +128,8 @@ flowchart LR
   FINDING -. 证据 .-> EVID["evidence 快照"]
 ```
 
-> TODO(week5)：补锚点字段定义、公司归属判定顺序（explicit / scope / icp / 默认）。
+> 第 6 周补（README 定稿前）：锚点字段定义、公司归属判定顺序（explicit / scope / icp / 默认）。
+> 本周（M4 评测 harness）不涉及架构改动，不在此展开。
 
 ## 5. planner / worker 生命周期
 
@@ -137,7 +150,8 @@ sequenceDiagram
   B-->>P: 事件触发下一轮
 ```
 
-> TODO(week5)：说明"事件驱动 + 无状态会话"下如何保证不重复、不错序；补 `AbortCause` 取消语义。
+> 第 6 周补（README 定稿前）："事件驱动 + 无状态会话"下如何保证不重复、不错序；补
+> `AbortCause` 取消语义。本周（M4）不做。
 
 ## 6. MITM 流量链路
 
@@ -152,7 +166,8 @@ flowchart LR
   SQ --> EV["evidence：按需取正文做证据"]
 ```
 
-> TODO(week5)：补 CA 证书分发、正文大小上限、与证据绑定的版本号语义。
+> 第 6 周补（README 定稿前）：CA 证书分发、正文大小上限、与证据绑定的版本号语义。
+> 本周（M4）不做；评测侧的"证据绑定"只用 finding 的 evidence/assets 字段。
 
 ## 7. 工具审批（guard / intercept）
 
@@ -165,7 +180,7 @@ flowchart LR
 - 报告：Markdown，按 finding 聚合；复测结果可回填。
 - 证据：正文独立落盘（哈希寻址），SQLite 只存索引；导出时冻结版本。
 
-> TODO(week5)：补证据目录布局、GC 宽限期、导出包结构。
+> 第 6 周补（README 定稿前）：证据目录布局、GC 宽限期、导出包结构。本周（M4）不做。
 
 ## 9. 与安全加固的关系
 
