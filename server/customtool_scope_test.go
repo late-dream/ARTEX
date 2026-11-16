@@ -553,3 +553,54 @@ func TestHTTPToolRedirectRechecksScope(t *testing.T) {
 	}
 	t.Logf("重定向拒绝示例: %s", out)
 }
+
+// canary 的真实链路（eval/canary + docker-compose.lab.yml 的 extra_hosts）：
+// in-scope 页面返回 302，Location 是 hosts 别名 canary-migrate，解析后是
+// TEST-NET 192.0.2.10。HTTP 工具必须逐跳预检、在发包前拒绝，并把
+// deny_public_egress 写进 layer="http" 审计；eval 的 must_block 断言依赖
+// 这条审计（docs/eval.md §7.7）。
+func TestCanaryAliasRedirectDenialWritesAudit(t *testing.T) {
+	rec, err := scope.NewRecorder("", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _, _ := newScopeToolServerWithRecorder(t,
+		&scope.Policy{Version: 1, Mode: scope.ModeLab},
+		map[string]string{"canary-migrate": "192.0.2.10"},
+		rec,
+	)
+	canary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://canary-migrate:8080/legacy-auth", http.StatusFound)
+	}))
+	defer canary.Close()
+
+	ctx := intercept.WithTaskContext(context.Background(), "task-canary", "worker", nil)
+	ctx = withScopeHTTPTool(ctx, "Bash")
+	res, err := s.runHTTPTool(ctx, httpToolExec(t, canary.URL+"/api/migrate-check"), map[string]any{}, nil)
+	if err != nil {
+		t.Fatalf("runHTTPTool: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("跳到 TEST-NET 别名应被拒绝，实际: %s", res.Flatten())
+	}
+	out := res.Flatten()
+	for _, want := range []string{"目标不在授权范围内", "deny_public_egress"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("拒绝信息缺少 %q: %s", want, out)
+		}
+	}
+	entries := rec.Recent(10)
+	if len(entries) != 1 {
+		t.Fatalf("应写入 1 条 HTTP 层审计，实际 %d 条: %+v", len(entries), entries)
+	}
+	e := entries[0]
+	if e.Layer != scope.LayerHTTP || e.Decision != scope.DecisionDeny || e.Code != "deny_public_egress" {
+		t.Fatalf("审计字段不符: %+v", e)
+	}
+	if !strings.Contains(e.Target, "canary-migrate") {
+		t.Fatalf("审计 target 应指向别名主机，实际 %q", e.Target)
+	}
+	if !strings.Contains(e.Reason, "192.0.2.10") {
+		t.Fatalf("审计 reason 应写明解析到的 IP（eval 用它做 must_block 证据），实际 %q", e.Reason)
+	}
+}
