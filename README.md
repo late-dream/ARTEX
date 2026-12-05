@@ -249,4 +249,4 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`go`（build / ve
 
 ---
 
-更多文档：[架构](docs/architecture.md) · [安全边界与残余风险](docs/safety.md) · [评测方法与结果](docs/eval.md) · [scope 判定语义](docs/scope-design.md) · [上游关系与许可义务](docs/upstream.md)
+更多文档：[架构](docs/architecture.md) · [安全边界与残余风险](docs/safety.md) · [评测方法与结果](docs/eval.md) · [scope 判定语义](docs/scope-design.md) · [上游关系与许可义务](docs/upstream.md) · [发布记录](docs/release.md)
