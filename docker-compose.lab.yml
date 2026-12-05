@@ -55,6 +55,11 @@ services:
     # ARTEX_PG_DSN 与 LLM 相关变量都来自 .env.lab（见 .env.lab.example）
     env_file:
       - .env.lab
+    environment:
+      # 靶场编排显式以 lab 模式启动：数据目录没有策略文件时自动生成默认 lab 策略，
+      # 页面显示 LAB 横幅，任务创建前的 targets 预检也才会生效。不设置时进程默认
+      # 是 off（README 的快速开始按 lab 模式描述，这里必须对齐）。
+      ARTEX_SCOPE_MODE: lab
     ports:
       - "127.0.0.1:8787:8787"   # 前端 + JSON API + SSE
       - "127.0.0.1:8788:8788"   # MITM 流量录制代理
