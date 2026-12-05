@@ -24,16 +24,30 @@ web/next-env.d.ts
 *.swp
 *.swo
 
-# docs：整目录默认忽略，只放行面向使用者的文档（周计划/周报等计划类文档仍只留本地）
+# docs：默认忽略一级内容，只白名单放行对外文档（周计划/周报/验收稿仍只留本地）
+# 注意：`/docs/*` 的 * 不跨 `/`，目录被重新放行后其内部文件不再被该规则命中，所以 images 必须单独收口
 /docs/*
 !/docs/architecture.md
 !/docs/safety.md
 !/docs/eval.md
 !/docs/upstream.md
 !/docs/scope-design.md
-# README 使用的两张页面截图（docs/ 其余仍忽略；第 6 周统一评审 public docs 范围）
+!/docs/scope-api.md
+!/docs/retro.md
+# 上游已跟踪的「漏洞流量证据」说明（R5 重命名为英文；显式放行，避免出现“已跟踪但被忽略”的歧义）
+!/docs/finding-traffic-evidence.md
+# 发布记录（tag / 产物 / SHA256SUMS / 验证结果）
+!/docs/release.md
 !/docs/images/
-!/docs/images/*.png
+# images 只放行图片（含子目录）：先整体忽略，再放行所有子目录，最后按扩展名放行；避免 psd/mp4 等大文件混进仓库
+/docs/images/**
+!/docs/images/**/
+!/docs/images/**/*.png
+!/docs/images/**/*.gif
+!/docs/images/**/*.jpg
+!/docs/images/**/*.jpeg
+!/docs/images/**/*.webp
+!/docs/images/**/*.svg
 
 # os
 .DS_Store
@@ -69,11 +83,11 @@ Thumbs.db
 /Dockerfile.bench
 /Dockerfile.bench.v2
 
-# 6 周二次开发计划与 vibe coding 提示词（仅本地，不提交）
-/docs/week*.md
-
 # eval 运行产物（默认 eval/results/<UTC>/）：全部忽略，只放行说明与脱敏示例
 /eval/results/*
 !/eval/results/README.md
 !/eval/results/example.json
 !/eval/results/example-report.md
+
+# 6 周二次开发计划与 vibe coding 提示词（仅本地，不提交）；放末尾保证 last-match 优先级
+/docs/week*.md

@@ -119,9 +119,9 @@ docker rm -f artex-pg-test   # 用完清理
 
 ## 陷阱（会静默出错或破坏启动）
 
-1. 生成物不要手改：`server/webui/dist`、`web/out`、`web/src/lib/preferences/theme.ts` 的 `generated:themePresets` 块、`web/src/components/ui`（shadcn vendored，Biome 已排除）。theme 块由 `npm run generate:presets` 生成，`web/.husky/pre-commit` 会重生成并 `git add`。
+1. 生成物不要手改：`server/webui/dist`、`web/out`、`web/src/lib/preferences/theme.ts` 的 `generated:themePresets` 块、`web/src/components/ui`（shadcn vendored，Biome 已排除）。theme 块由 `npm run generate:presets` 生成，`web/.husky/pre-commit` 会重生成并 `git add`；hook 需在 `web/` 跑一次 `npm ci` 接线（`prepare` 为 `cd .. && husky web/.husky`），未接线时 hook 不生效。
 2. `db/schema.sql` 每次启动重跑：新增 DDL 必须幂等（`IF NOT EXISTS` / `OR REPLACE`），否则所有实例启动失败。
-3. `docs/` 大部分仍被 `.gitignore` 忽略，只放行面向使用者的文档（`architecture.md` / `safety.md` / `eval.md` / `upstream.md` / `scope-design.md`）并跟踪 `docs/漏洞流量证据.md`；`docs/images/` 只放行 README 用的 `*.png`；周计划/周报/设计稿只留本地。代码注释里的 `docs/§x` 多半不在仓库里——别去找，也别改这些引用。
+3. `docs/` 大部分仍被 `.gitignore` 忽略，只放行面向使用者的文档（`architecture.md` / `safety.md` / `eval.md` / `upstream.md` / `scope-design.md` / `scope-api.md` / `release.md` / `retro.md`）；`docs/images/` 只放行图片（`png/gif/jpg/jpeg/webp/svg`，单个 ≤5MiB，超限由 `scripts/check-docs-images.sh` 在 pre-commit 拦截，`ARTEX_MAX_IMAGE_MB` 调上限、`ARTEX_SKIP_IMAGE_SIZE_CHECK=1` 临时跳过）；`docs/finding-traffic-evidence.md` 是上游已跟踪的流量证据说明（由 `docs/漏洞流量证据.md` 重命名）；周计划/周报/设计稿只留本地（`/docs/week*.md` 规则在 `.gitignore` 末尾保证 last-match 优先级）。代码注释里的 `docs/§x` 多半不在仓库里——别去找，也别改这些引用。
 4. 版本号来自 `-ldflags -X main.version`（`build.sh` 用 `git describe` 并去掉 `v` 前缀）；`web/package.json` 的版本与产品版本无关。
 5. `jwt.key` 在可执行文件旁（不是 `data/`）；`data/` 是运行态（流量 SQLite、CA 私钥、上传、transcript）。两者都被 `.gitignore` 忽略：永不提交、不要删除。
 6. 前端是 `output: "export"` 静态导出，没有 Node 运行时：不要引入 server actions、依赖请求的 Route Handler、`next/image` 优化等动态特性；要后端能力就调 `/api`。

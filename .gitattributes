@@ -1,2 +1,4 @@
 *.bat text eol=crlf
 *.sh  text eol=lf
+# husky hook 也必须是 LF：CRLF 会让 sh 把 \r 带进命令名，hook 静默失败
+web/.husky/* text eol=lf

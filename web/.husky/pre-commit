@@ -1,3 +1,12 @@
+# 提交前检查。注意：git 执行 hook 时 CWD 是仓库根，不是 web/；husky v9 会用 `sh -e` 运行本文件。
+# 所以这里显式定位仓库根并 cd 到 web/，否则下面 npm/git add 的相对路径会全部失效。
+# 行尾由 .gitattributes 固定为 LF：CRLF 会让 sh 把 \r 带进命令名，hook 会静默失败。
+repo_root=$(git rev-parse --show-toplevel) || exit 0
+
+# docs/images 图片体积：默认 5 MiB，超限拦截提交（可用 ARTEX_MAX_IMAGE_MB / ARTEX_SKIP_IMAGE_SIZE_CHECK 覆盖）
+sh "$repo_root/scripts/check-docs-images.sh" || exit 1
+
+cd "$repo_root/web" || exit 1
 npm run generate:presets
 git add src/lib/preferences/theme.ts
 npm exec -- lint-staged
