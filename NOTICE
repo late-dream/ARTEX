@@ -69,3 +69,5 @@ Intended use
 ------------
 Only for local, isolated lab environments, and only for systems you own or are
 explicitly authorized to test. Do not point this software at real-world targets.
+This is usage guidance and a safety note, not an additional condition on the
+AGPL-3.0 license; the license terms in LICENSE are authoritative.

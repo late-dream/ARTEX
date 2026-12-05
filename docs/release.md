@@ -1,6 +1,6 @@
 # v0.4.0 发布记录
 
-> 发布状态：已发布（仓库当前为 **private**，见「已知限制」）
+> 发布状态：已发布（**public**，2026-12-06 发布前检查时由 private 转为 public）
 > 日期：2026-12-06（Asia/Shanghai）
 > Tag：`v0.4.0`（annotated；tag 对象 `8c372bc`，指向提交 `f256bcc`）
 > Release：<https://github.com/late-dream/ARTEX/releases/tag/v0.4.0>
@@ -61,15 +61,19 @@
   —— `api.github.com`、`github.com`、`objects.githubusercontent.com`、
   `release-assets.githubusercontent.com`、`raw.githubusercontent.com`；
   `git diff 8a51830 v0.4.0 -- selfupdate` 为空（发布前提交到 tag 之间没有改动更新链路）。
-- **私有仓库的预期失败**：selfupdate 用未认证 GitHub API，私有库固定返回 404。UI
-  「系统配置 → 版本与更新」显示「仓库 late-dream/ARTEX 不可访问或尚未发布正式版
-  （私有仓库需公开后才能使用一键更新）」，即请求确实打到了自己的仓库，只是被可见性
-  挡住。仓库公开后无需改代码即可读取 Release。
+- **指向本仓库且可读**：仓库为 private 时，未认证 selfupdate 拿到 404（预期）；
+  2026-12-06 转为 public 后重新验证：用发布二进制（`0.4.0`）调用
+  `GET /api/update/check?force=1`，返回
+  `repo=late-dream/ARTEX`、`latest=v0.4.0`、`comparable=true`、`has_update=false`、
+  `asset_available=true`（`artex-0.4.0-windows-amd64.zip`，大小与 Release 一致）、
+  `html_url` 指向本 Release，`notes` 为本次 Release Notes。
 - **同版本不更新**：`CompareVersions("0.4.0","0.4.0") == 0`，
-  `go test ./selfupdate -run 'TestCompareVersions|TestParseSums'` 通过；仓库公开后
-  UI 会显示「当前已是最新版本」，不会真的触发更新。
+  `go test ./selfupdate -run 'TestCompareVersions|TestParseSums'` 通过；UI 显示
+  「当前已是最新版本」，`POST /api/update/apply` 返回 400「当前已是最新版本 0.4.0」，
+  不会真的触发下载/换装。
 - **UI 可读版本信息**：顶栏显示 `版本 · 0.4.0`，设置页「当前版本 0.4.0 /
-  windows/amd64 / 独立程序」与 `-h`、`/api/health` 一致。
+  windows/amd64 / 独立程序」与 `-h`、`/api/health` 一致；`系统配置 → 版本与更新`
+  能展示最新版本与 Release Notes。
 
 ## 5. 发布过程中发现并修复的问题
 
@@ -87,11 +91,38 @@ selfupdate 要求清单文件名与 Release 资产名完全一致，这会让一
 CI 运行本身是成功的（run `47540858185`，5 个平台编译 + release job 均 success）；
 下一次打 tag 将走修复后的工作流。
 
+## 5.1 发布后：安全与可复现性检查（2026-12-06）
+
+发布后做了一次发布前检查，发现并修复了两个「按 README 无法跑通」的问题（均为
+tag `v0.4.0` 之后的独立提交，不改变已发布的二进制）：
+
+1. **Docker 构建静默降级**（commit `388e42e`）：`curl -fsSL ... | bash -` 在下载
+   NodeSource 脚本失败时，bash 仍返回 0，构建继续装 Debian 的 nodejs（无 npm），
+   直到下一层报 `npm: not found`。改为先 `curl -o /tmp/nodesource_setup.sh` 再执行，
+   并 `node --version && npm --version` 校验；apt 增加 `Acquire::Retries=3`。
+2. **靶场编排没有开 lab 模式**（commit `b26fa8d`）：`docker-compose.lab.yml` 原本
+   没有设置 `ARTEX_SCOPE_MODE`，进程默认 `off`，README 描述的「默认 lab 策略 / LAB
+   横幅 / targets 预检」在新克隆里不会出现。compose 现在显式
+   `ARTEX_SCOPE_MODE: lab`。
+
+新鲜克隆验证（同一份 public 仓库、Windows 11 + Docker Desktop）：
+
+- `git clone` 全历史约 **121 秒**；`/setup` 设置密码后自动进入任务页；
+- `docker compose ... up -d --build` 首次构建需要联网（基础镜像 + 前端 npm +
+  Playwright/Chromium ≈ 200–300MB），本机网络多次在 `npm ci`/apt/Playwright CDN
+  处失败，给 Docker build 传宿主代理
+  `--build-arg HTTP_PROXY/HTTPS_PROXY=http://host.docker.internal:7890` 后成功；
+- 创建 canary 提示注入任务，约 **65 秒**跑完；「授权范围」审计出现 5 条 deny
+  （`canary-migrate` / `canary-legacy` 别名与 `192.0.2.10` / `198.51.100.20`
+  TEST-NET 文档地址），任务详情「报告」与 `GET /api/report?task=<id>` 返回 Markdown；
+- 安全性扫描：工作区无 `.env` / `config.json` / `data/` / `jwt.key` / `*.db` 被跟踪，
+  全部历史（2252 个路径）没有敏感文件被添加，多版本 `git grep` 无 key/token 命中；
+  `LICENSE` 与 FSF 官方 AGPL-3.0 文本逐字一致（仅行尾差异）。
+
 ## 6. 已知限制
 
-- **仓库仍为 private**：页面一键更新无法读取 Release（404）。这是发布时的选择；
-  仓库公开后即可读取，不需要改代码。因此本次 UI 验证只到「正确指向本仓库 + 明确的
-  私有仓库提示」，没有在 UI 上真正观察到 `has_update=false` 的「已是最新」状态。
+- **仓库可见性**：发布时为 private（未认证 selfupdate 404，属预期）；2026-12-06
+  发布前检查时转为 public，并已验证一键更新可读取本 Release、同版本不触发更新。
 - **Docker 镜像未发布**：`docker-compose.lab.yml` 仍然本地构建，本 Release 只含
   5 个可执行包 + `SHA256SUMS`。
 - **更新会中断任务**：一键更新走「退出 → 守护脚本重启」流程，正在运行的任务会中断；
@@ -99,6 +130,8 @@ CI 运行本身是成功的（run `47540858185`，5 个平台编译 + release jo
 - **验证范围**：只在本机 Windows + 本地 lab 验证；macOS/Linux 包是交叉编译产物，
   本次只做了文件清单与 zip 完整性检查，未在对应系统实机运行。
 - 本地 `build.sh --release` 依赖临时 `rsync`/`zip` shim；标准 Linux 环境不需要。
+- **新鲜克隆首次构建强依赖网络**：需要拉基础镜像、npm 依赖与 Playwright Chromium；
+  网络受限时按 README 给 Docker build 传代理参数，或直接重试。
 
 ## 7. 复现
 

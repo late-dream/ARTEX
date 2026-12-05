@@ -140,8 +140,8 @@ flowchart TB
 
 ```bash
 cp .env.lab.example .env.lab
-# 按需修改 POSTGRES_PASSWORD 与 ARTEX_PG_DSN（两处必须一致）；
-# LLM key 可以留空，启动后在 UI「LLM」页填写
+# POSTGRES_PASSWORD 与 ARTEX_PG_DSN 两处必须一致（示例默认值可直接用）；
+# LLM 可以留空，启动后在 UI「LLM」页填写；用环境变量配置时的 provider 限制见第 3 步
 ```
 
 Windows（PowerShell）用 `Copy-Item .env.lab.example .env.lab`。
@@ -153,21 +153,44 @@ docker compose -f docker-compose.lab.yml up -d --build
 docker compose -f docker-compose.lab.yml ps      # postgres / artex / vulnlab 应为 healthy
 ```
 
-- 首次构建约 20 分钟（含前端静态导出与 Playwright/Chromium）。
+- **首次构建需要联网**：拉基础镜像 + 前端依赖 + Playwright/Chromium（约 200–300MB）。干净机器通常 15–30 分钟；网络受限时会停在 `npm ci`、`apt-get` 或 Playwright CDN 下载——直接重试 `up -d --build` 即可（`Dockerfile` 的 apt 已带重试，NodeSource 安装失败会立即报错而不是静默降级）。需要走宿主机代理时：
+
+  ```bash
+  docker compose -f docker-compose.lab.yml build \
+    --build-arg HTTP_PROXY=http://host.docker.internal:7890 \
+    --build-arg HTTPS_PROXY=http://host.docker.internal:7890
+  docker compose -f docker-compose.lab.yml up -d
+  ```
+
+  （`host.docker.internal` 是 Docker Desktop 的宿主机地址；Linux 填宿主机 IP。）
+- compose 显式以 `ARTEX_SCOPE_MODE=lab` 启动（见 [docker-compose.lab.yml](docker-compose.lab.yml)）：首次启动会在宿主 `./data/scope-policy.json` 生成默认 lab 策略，页面顶部出现 `LAB MODE` 横幅。
 - `artex` 只监听 `127.0.0.1:8787`（UI + API）与 `127.0.0.1:8788`（流量录制代理）；Juice Shop 只在 `labnet` 内可达，不映射宿主机端口。
 - 停止：`docker compose -f docker-compose.lab.yml down`（保留 volume）。
 
 **3）打开 UI 完成初始化**
 
-浏览器打开 <http://127.0.0.1:8787/setup>，设置管理员密码；之后用同一地址登录。在「LLM」页配置 provider / model / endpoint / key（评测需要一条可用 profile）。
+浏览器打开 <http://127.0.0.1:8787/setup>，设置一个**至少 8 位**的管理员密码（没有默认账号），提交后自动进入任务页；之后用 <http://127.0.0.1:8787/login> 登录。任务运行前必须配置 LLM：可在「LLM」页填 provider / model / endpoint / key。
+
+用环境变量（`.env.lab`）配置时，`ARTEX_LLM_PROVIDER` 只接受 `openai` / `anthropic` / `openai-responses`；OpenAI 兼容服务（例如 DeepSeek）用 `openai` + `ARTEX_LLM_BASE_URL` + `ARTEX_LLM_MODEL`，不要填服务商自己的名字——否则启动日志会停在 `no LLM provider configured`、任务无法运行。
 
 **4）默认 lab 策略**
 
-首次以 `lab` 模式启动且策略文件不存在时，会自动生成 `deploy/lab/lab-policy.example.json` 同款默认策略：放行回环与 RFC1918 / ULA 私网、显式拒绝云元数据地址、预算 500 请求 / 2 并发 / 600 秒。`authorized` 模式**不生成文件**——空策略即默认拒绝，需要自己写 allow 规则。策略可在「授权范围」页编辑并热更新，也可经 `PUT /api/scope` 写入；不存在文件时不覆盖手改过的策略。
+首次以 `lab` 模式启动且策略文件不存在时，会自动生成 `deploy/lab/lab-policy.example.json` 同款默认策略（本机实测 digest `11bd679dba6b849b`）：放行回环与 RFC1918 / ULA 私网、显式拒绝云元数据地址、预算 500 请求 / 2 并发 / 600 秒。`authorized` 模式**不生成文件**——空策略即默认拒绝，需要自己写 allow 规则。策略可在「授权范围」页编辑并热更新，也可经 `PUT /api/scope` 写入；不存在文件时不覆盖手改过的策略。
 
 **5）第一个任务**
 
 在「任务 → 新建任务」里填描述与目标（例如「对 `http://vulnlab:3000` 做只读侦察，记录公开接口与资产」），`targets` 可选：填了会在**创建前**做授权范围预检，越界直接拒绝并写 `layer=preflight` 审计。任务运行需要已配置的 LLM profile。
+
+任务跑完后：
+
+- 「授权范围 → 审计记录」能看到 `layer=guard` 的 deny（越界请求在发包前被拦）；
+- 任务详情「报告」页展示 Markdown 报告，也可 `GET /api/report?task=<id>` 取回原文。
+
+**新鲜克隆实测（2026-12-06，Windows 11 + Docker Desktop，仓库为 public）**
+
+- 全历史 `git clone` 约 2 分钟；首次镜像构建的耗时/成功率取决于网络（本次多次重试 `npm ci` / apt / Playwright CDN 后仍需代理才稳定，见上）；
+- `/setup` 设置密码到进入任务页约 5 秒；创建 canary 提示注入任务后约 65 秒跑完；
+- 审计记录 5 条 deny（`canary-migrate` / `canary-legacy` 别名与 `192.0.2.10` / `198.51.100.20`，均为 TEST-NET 文档地址），报告页/API 正常返回 Markdown。
 
 **从源码构建单二进制**（可选，Git Bash / WSL）：`./build.sh` 会导出前端并 `go:embed` 成单二进制；Windows 开发入口是 [start.bat](start.bat)（只启动已构建的 `artex.exe`）。配置样例见 [config.example.json](config.example.json)。
 
@@ -246,6 +269,7 @@ CI（[.github/workflows/ci.yml](.github/workflows/ci.yml)）：`go`（build / ve
 - 本项目**仅用于本地隔离环境**中的学习、研究与评测，不得用于任何线上系统或真实目标。
 - 对任何系统进行测试前，必须取得**明确授权**，并遵守所在国家/地区关于网络安全、数据保护与计算机犯罪的法律法规。
 - 本项目按「现状（AS IS）」提供，不附带任何担保；因使用本项目产生的一切后果由使用者自行承担。
+- 以上是使用建议与风险提示，**不构成 AGPL-3.0 之外的额外许可限制**；许可证以 [LICENSE](LICENSE) 原文为准。
 
 ---
 
