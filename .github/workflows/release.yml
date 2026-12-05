@@ -82,7 +82,11 @@ jobs:
           path: dist
       - name: Generate checksums
         working-directory: dist
-        run: sha256sum ./*.zip > SHA256SUMS
+        # 不要写 ./*.zip：selfupdate 的 parseSums 用 SHA256SUMS 里的文件名与
+        # Release 资产名（artex-<ver>-<os>-<arch>.zip）精确匹配，带 ./ 前缀会
+        # 导致「SHA256SUMS 未收录该资产，拒绝安装」。sha256sum 的 glob 展开本身
+        # 就只输出文件名，不要加 ./。
+        run: sha256sum *.zip > SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
